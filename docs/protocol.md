@@ -111,7 +111,7 @@ Must be the first request of a connection; anything else first closes the connec
 | Field | Type | |
 | ------- | ------ | - |
 | magic | u32 | `0x4F4B484D` (bytes `M H K O`) |
-| protocol | u16 | **5** |
+| protocol | u16 | **6** |
 | gameCommit | string ≤ 40 | `BuildInfo.Commit` |
 | gameBuild | i32 | `BuildInfo.Number` |
 | rulesVersion | i32 | `RulesVersion.Current` |
@@ -944,9 +944,9 @@ Server → client pushes:
 | ------ | ------ | ------ |
 | 512 | RaceSetup | `RaceSetup` |
 | 513 | RaceGo | `raceId: u64`, `go: time` (server clock instant of GO; the countdown shows the 3 s before it) |
-| 514 | ItemGranted | `raceId: u64`, `boxId: u16`, `powerupId: string ≤ 96`, `charges: u8`, `tick: u32`, `slot: u8` (the kart that gets it: the receiver's own slot, sent only to the picker; or an AI slot, sent to every racer) |
+| 514 | ItemGranted | `raceId: u64`, `boxId: u16` (65535 = no box, the answer to a random special use), `powerupId: string ≤ 96`, `charges: u8`, `tick: u32` (the pickup's or the use's), `slot: u8` (the kart that gets it: the receiver's own slot, sent only to the picker; or an AI slot, sent to every racer) |
 | 515 | ItemBoxTaken | `raceId: u64`, `slot: u8`, `boxId: u16`, `tick: u32` (a human took it; to everyone else) |
-| 516 | ItemDenied | `raceId: u64`, `boxId: u16`, `reason: u8` (1 box not available, 2 too far, 3 cannot receive), `slot: u8` (the kart that asked: own or, to the AI host, an AI slot) |
+| 516 | ItemDenied | `raceId: u64`, `boxId: u16` (65535 = a random special use got nothing), `reason: u8` (1 box not available, 2 too far, 3 cannot receive), `slot: u8` (the kart that asked: own or, to the AI host, an AI slot) |
 | 517 | ItemUsed | `raceId: u64`, `slot: u8`, `useId: u32`, `powerupId: string ≤ 96`, `tick: u32`, `pos: vec3`, `rot: quat`, `backwards: bool`, `targetSlot: u8` (255 none) (to everyone but the sender) |
 | 518 | ItemUseRejected | `raceId: u64`, `useId: u32`, `reason: u8` (1 not held, 2 cooldown) |
 | 519 | ProjectileCorrect | `raceId: u64`, `useId: u32`, `tick: u32`, `pos: vec3`, `vel: vec3` |
@@ -1013,7 +1013,10 @@ default when `RaceSetup.laps` is 0), `boxes: list<ItemBoxInfo> ≤ 512`,
 `pool: list<PoolEntry> ≤ 128`, `specials: list<(slot: u8, powerupId: string ≤ 96)> ≤ 50` (the special powerup of
 each racer's character, AI included, that is lobby content; a special of another pack, e.g. a cross-pack reference
 resolved only where that pack is installed, is left out), `rules: ItemRules`, `effects: list<string ≤ 96> ≤ 1024`
-(status effect ids, the index table of UDP states).
+(status effect ids, the index table of UDP states), `specialPool: list<string ≤ 96> ≤ 128` (the special powerups of
+every character of the lobby's content, whoever drives, battle-only ones in battles only, without the random specials)
+and `randomSpecials: list<string ≤ 96> ≤ 128` (powerups of the lobby's content whose use grants a random special,
+TINcan's question mark can).
 
 - `ItemBoxInfo`: `pos: vec3`, `respawnTenths: u16` (respawn time in 0.1 s; in battles clients send at least their
   battle respawn time, 30 s by default), `fixed: string ≤ 96` (`""` random, a powerup id, `@special`, or a status
@@ -1025,9 +1028,10 @@ resolved only where that pack is installed, is left out), `rules: ItemRules`, `e
   position fraction 0, 0.1, … 1; 0 = leader, 1 = last). Battle-only powerups (the health pack) are in battle pools only.
 - `ItemRules`: `replacesHeld: bool`, `rouletteMs: u16`.
 
-The server first drops every `specials` entry whose powerup id's pack (the part before the first `.`) is neither
-one of the lobby's packs nor `game`, so clients with more packs installed agree with the others. It then takes the
-majority of `trackVersion`, `variant`, `laps`, `boxes`, `pool`, `specials`, `rules`, `effects` (compared as
+The server first drops every `specials`, `specialPool` and `randomSpecials` entry whose powerup id's pack (the part
+before the first `.`) is neither one of the lobby's packs nor `game`, so clients with more packs installed agree with
+the others. It then takes the majority of `trackVersion`, `variant`, `laps`, `boxes`, `pool`, `specials`, `rules`,
+`effects`, `specialPool`, `randomSpecials` (compared as
 canonical hashes) among the racers; racers that differ leave the race (`PlayerLeftRace`, outcome desync). Without a
 strict majority (a tie) nobody leaves and everybody races with the lowest grid slot's content. A racer that did not
 send `RaceLoaded` within 45 s leaves the race. The server then sends `RaceGo` with GO = now + 3.5 s.
@@ -1037,6 +1041,11 @@ ranked by the latest `raceDistance`s (humans from their states, AI from `AiState
 order; battles and single karts use 0.5); weight = linear interpolation of the 11 weights at f; a weighted random
 draw (server RNG) among entries with weight > 0. `@special` boxes grant the slot's special powerup (random draw when
 it has none).
+
+When a kart uses the last charge of a `randomSpecials` powerup, the server relays its `ItemUsed` as usual and then
+grants the kart a uniformly random entry of `specialPool` other than its own special, as a box grant with `boxId`
+65535 (the same recipients, the roulette starts again). Without such an entry it draws from the pool as a random box
+would, and denies (`boxId` 65535) when that gives nothing. The client shows the roulette from its use on.
 
 ### Realtime UDP
 

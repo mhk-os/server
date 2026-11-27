@@ -540,6 +540,62 @@ func TestItemUse(t *testing.T) {
 	}
 }
 
+// Using up a random special item grants one of the agreed specials with a fresh roulette. It is never the user's own
+// special, another random special or one of a pack outside the lobby. An AI kart's grant goes to everyone after its
+// ItemUsed.
+func TestRandomSpecialUse(t *testing.T) {
+	rs, env, _ := newAIRace(1, 2, Spec{Items: true, Anticheat: true, Packs: []string{"mhk2", "tincan"}})
+	m := testLoaded()
+	m.Specials = []proto.Special{{Slot: 0, PowerupID: "mhk2.super"}, {Slot: 1, PowerupID: "tincan.can"}}
+	m.SpecialPool = []string{"tincan.drill", "mhk2.super", "tincan.can", "mhkt.wings"}
+	m.RandomSpecials = []string{"tincan.can"}
+	for _, s := range rs.seats {
+		if !s.ai {
+			rs.onLoaded(s, m, t0)
+		}
+	}
+	if rs.phase != phaseRacing || slices.Contains(rs.agreed.SpecialPool, "mhkt.wings") {
+		t.Fatalf("phase %d, special pool %v", rs.phase, rs.agreed.SpecialPool)
+	}
+	now := rs.goAt.Add(5 * time.Second)
+	s := rs.seats[1]
+	got := map[string]int{}
+	for n := range uint32(40) {
+		s.held, s.charges, s.usableAt = "tincan.can", 1, now
+		env.reset()
+		rs.onUse(s, &proto.ItemUse{UseID: 2<<24 | (n + 1), TargetSlot: proto.NoSlot, Slot: proto.OwnSlot}, now)
+		g := env.of(acc(1), proto.PushItemGranted)
+		if len(g) != 1 || len(env.of(acc(2), proto.PushItemGranted)) != 0 {
+			t.Fatalf("use %d: grants %v", n, env.pushes)
+		}
+		gr := g[0].(*proto.ItemGranted)
+		if gr.BoxID != proto.UseGrantBox || gr.Slot != 1 || gr.Charges != 1 || s.held != gr.PowerupID || s.charges != 1 ||
+			!s.usableAt.Equal(now.Add(time.Second-rouletteSlack)) {
+			t.Fatalf("use %d: grant %+v, held %q %d usable %v", n, gr, s.held, s.charges, s.usableAt.Sub(now))
+		}
+		got[gr.PowerupID]++
+	}
+	if len(got) != 2 || got["tincan.drill"] == 0 || got["mhk2.super"] == 0 {
+		t.Fatalf("granted %v, want tincan.drill and mhk2.super", got)
+	}
+	ai := rs.seats[0]
+	ai.held, ai.charges, ai.usableAt = "tincan.can", 1, now
+	env.reset()
+	rs.onUse(rs.aiHost, &proto.ItemUse{UseID: 1<<24 | 1, TargetSlot: proto.NoSlot, Slot: 0}, now)
+	g := env.of(0, proto.PushItemGranted)
+	if len(g) != 2 || g[0].(*proto.ItemGranted).PowerupID != "tincan.drill" || ai.held != "tincan.drill" {
+		t.Fatalf("AI grant %v, held %q", g, ai.held)
+	}
+	if len(env.pushes) == 0 || env.pushes[0].typ != proto.PushItemUsed {
+		t.Fatalf("AI pushes %v, want ItemUsed first", env.pushes)
+	}
+	for _, x := range rs.seats {
+		if len(x.strikes) != 0 {
+			t.Fatalf("slot %d struck", x.slot)
+		}
+	}
+}
+
 func TestJudgeProjectile(t *testing.T) {
 	rep := func(tick uint32, x float32, eligible bool) pendingReport {
 		return pendingReport{ProjectileReport: proto.ProjectileReport{Tick: tick, Pos: proto.Vec3{x, 0, 0},

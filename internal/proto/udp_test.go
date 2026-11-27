@@ -141,7 +141,7 @@ func TestRaceMessagesRoundTrip(t *testing.T) {
 			Boxes:    []ItemBoxInfo{{Pos: Vec3{1, 2, 3}, RespawnTenths: 30, Fixed: "@special"}},
 			Pool:     []PoolEntry{{PowerupID: "p", Charges: 1, BattleCharges: 3, Weights: [11]float32{1, 2}}},
 			Specials: []Special{{Slot: 0, PowerupID: "s"}}, Rules: ItemRules{ReplacesHeld: true, RouletteMs: 900},
-			Effects: []string{"e1", "e2"}}, &RaceLoaded{}},
+			Effects: []string{"e1", "e2"}, SpecialPool: []string{"s", "t"}, RandomSpecials: []string{"r"}}, &RaceLoaded{}},
 		{&Finished{RaceID: 1, FinishMs: 61000, LapMs: []int32{20000, 21000, 20000}, Tick: 3660, Slot: OwnSlot},
 			&Finished{}},
 		{&ItemUse{RaceID: 1, UseID: 1<<24 | 3, Tick: 9, Pos: Vec3{1, 1, 1}, Rot: Quat{0, 0, 0, 1}, Backwards: true,
@@ -164,8 +164,9 @@ func TestRaceMessagesRoundTrip(t *testing.T) {
 // TestRaceLoadedBytes pins the RaceLoaded layout; the C# codec tests assert the same vector.
 func TestRaceLoadedBytes(t *testing.T) {
 	m := RaceLoaded{RaceID: 1, TrackVersion: 2, Variant: "core.night", Laps: 3, Boxes: []ItemBoxInfo{},
-		Pool: []PoolEntry{}, Specials: []Special{}, Effects: []string{}}
-	want := "0100000000000000" + "02000000" + "0a636f72652e6e69676874" + "03" + "00" + "00" + "00" + "00" + "0000" + "00"
+		Pool: []PoolEntry{}, Specials: []Special{}, Effects: []string{}, SpecialPool: []string{}, RandomSpecials: []string{}}
+	want := "0100000000000000" + "02000000" + "0a636f72652e6e69676874" + "03" + "00" + "00" + "00" + "00" + "0000" + "00" +
+		"00" + "00"
 	if got := hex.EncodeToString(Encode(&m)); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

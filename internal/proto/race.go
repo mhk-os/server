@@ -51,6 +51,8 @@ const (
 	PoolWeights    = 11
 	NoSlot         = 255 // targetSlot / attackerSlot / aiHost "none"
 	OwnSlot        = 255 // the slot field of race notifies: the sender's own kart
+	// UseGrantBox is the boxId of an ItemGranted or ItemDenied that answers a random special use rather than a box.
+	UseGrantBox uint16 = 0xFFFF
 
 	raceSlotMinSize = 1 + 8 + 1 + 1 + 1 + 1 + 1 + 1
 	boxInfoMinSize  = 12 + 2 + 1
@@ -618,6 +620,10 @@ type RaceLoaded struct {
 	Specials     []Special
 	Rules        ItemRules
 	Effects      []string
+	// SpecialPool holds the specials a random special may turn into, those of every driver of the lobby's content.
+	SpecialPool []string
+	// RandomSpecials are the powerups whose use grants a random entry of SpecialPool (TINcan's question mark can).
+	RandomSpecials []string
 }
 
 func (m *RaceLoaded) Encode(w *wire.Writer) {
@@ -649,6 +655,14 @@ func (m *RaceLoaded) EncodeContent(w *wire.Writer) {
 	for _, e := range m.Effects {
 		w.String(e)
 	}
+	w.Count(len(m.SpecialPool))
+	for _, id := range m.SpecialPool {
+		w.String(id)
+	}
+	w.Count(len(m.RandomSpecials))
+	for _, id := range m.RandomSpecials {
+		w.String(id)
+	}
 }
 
 func (m *RaceLoaded) Decode(r *wire.Reader) error {
@@ -674,6 +688,14 @@ func (m *RaceLoaded) Decode(r *wire.Reader) error {
 	m.Effects = make([]string, r.Count(MaxEffects, effectMinSize))
 	for i := range m.Effects {
 		m.Effects[i] = r.String(MaxContentID)
+	}
+	m.SpecialPool = make([]string, r.Count(MaxPool, effectMinSize))
+	for i := range m.SpecialPool {
+		m.SpecialPool[i] = r.String(MaxContentID)
+	}
+	m.RandomSpecials = make([]string, r.Count(MaxPool, effectMinSize))
+	for i := range m.RandomSpecials {
+		m.RandomSpecials[i] = r.String(MaxContentID)
 	}
 	return r.Err()
 }

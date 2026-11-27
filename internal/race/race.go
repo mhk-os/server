@@ -402,19 +402,25 @@ func loadHash(m *proto.RaceLoaded) [32]byte {
 	slices.SortStableFunc(c.Pool, func(a, b proto.PoolEntry) int { return strings.Compare(a.PowerupID, b.PowerupID) })
 	c.Specials = slices.Clone(m.Specials)
 	slices.SortStableFunc(c.Specials, func(a, b proto.Special) int { return cmp.Compare(a.Slot, b.Slot) })
+	c.SpecialPool = slices.Sorted(slices.Values(m.SpecialPool))
+	c.RandomSpecials = slices.Sorted(slices.Values(m.RandomSpecials))
 	w := wire.NewWriter(1024)
 	c.EncodeContent(w)
 	return sha256.Sum256(w.Bytes())
 }
 
 // lobbySpecials drops the specials whose powerup is not content of the lobby: a client with more packs installed
-// resolves cross-pack specials that the others lack, and nobody may hold a powerup outside the lobby's packs.
+// resolves cross-pack specials that the others lack, and nobody may hold a powerup outside the lobby's packs. The
+// pool of random specials and the random special items are filtered the same way.
 func (rs *raceState) lobbySpecials(m *proto.RaceLoaded) {
-	m.Specials = slices.DeleteFunc(m.Specials, func(sp proto.Special) bool {
-		pack := packOf(sp.PowerupID)
+	outside := func(id string) bool {
+		pack := packOf(id)
 		return !strings.EqualFold(pack, gamePack) &&
 			!slices.ContainsFunc(rs.spec.Packs, func(p string) bool { return strings.EqualFold(p, pack) })
-	})
+	}
+	m.Specials = slices.DeleteFunc(m.Specials, func(sp proto.Special) bool { return outside(sp.PowerupID) })
+	m.SpecialPool = slices.DeleteFunc(m.SpecialPool, outside)
+	m.RandomSpecials = slices.DeleteFunc(m.RandomSpecials, outside)
 }
 
 func (rs *raceState) onLoaded(s *seat, m *proto.RaceLoaded, now time.Time) {
@@ -831,6 +837,50 @@ func (rs *raceState) onUse(s *seat, m *proto.ItemUse, now time.Time) {
 		"target", m.TargetSlot)
 	rs.pushAll(proto.PushItemUsed, &proto.ItemUsed{RaceID: rs.id, Slot: k.slot, UseID: m.UseID, PowerupID: u.powerupID,
 		Tick: m.Tick, Pos: m.Pos, Rot: m.Rot, Backwards: m.Backwards, TargetSlot: m.TargetSlot}, s)
+	// After ItemUsed, so the copies of an AI kart spend the item before they receive what it turned into.
+	if k.charges == 0 && slices.Contains(rs.agreed.RandomSpecials, u.powerupID) {
+		rs.grantRandomSpecial(s, k, m.Tick, now)
+	}
+}
+
+// grantRandomSpecial gives a kart that used up a random special item (TINcan's question mark can) one of the agreed
+// specials at random with a fresh roulette. It is never the kart's own driver's special nor another random special.
+// Without such a special the kart gets a random box roll. The answer goes where a box pickup's would.
+func (rs *raceState) grantRandomSpecial(s, k *seat, tick uint32, now time.Time) {
+	own := ""
+	for _, sp := range rs.agreed.Specials {
+		if sp.Slot == k.slot {
+			own = sp.PowerupID
+		}
+	}
+	var ids []string
+	for _, id := range rs.agreed.SpecialPool {
+		if id != own && !slices.Contains(rs.agreed.RandomSpecials, id) {
+			ids = append(ids, id)
+		}
+	}
+	var id string
+	var charges uint8
+	if len(ids) > 0 {
+		id = ids[rs.rng.IntN(len(ids))]
+		charges = rs.chargesOf(id)
+	} else {
+		id, charges = rs.roll(k, "")
+	}
+	if id == "" {
+		rs.deny(s, k, proto.UseGrantBox, proto.DenyNotAvailable, "no special for a random special and an empty pool")
+		return
+	}
+	k.held, k.charges = id, charges
+	k.usableAt = now.Add(time.Duration(rs.agreed.Rules.RouletteMs)*time.Millisecond - rouletteSlack)
+	grant := &proto.ItemGranted{RaceID: rs.id, BoxID: proto.UseGrantBox, PowerupID: id, Charges: charges, Tick: tick,
+		Slot: k.slot}
+	rs.debug("random special granted", k, "powerup", id, "charges", charges, "tick", tick, "candidates", len(ids))
+	if k.ai {
+		rs.pushAll(proto.PushItemGranted, grant, nil)
+		return
+	}
+	rs.env.push(k.racer.AccountID, proto.PushItemGranted, grant)
 }
 
 // --- hits ---
