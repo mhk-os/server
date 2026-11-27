@@ -24,7 +24,6 @@ import (
 const (
 	loadTimeout       = 45 * time.Second
 	goDelay           = 3500 * time.Millisecond
-	afterFirstFinish  = 30 * time.Second
 	raceTimeLimit     = 20 * time.Minute
 	battleTimeLimit   = 4 * time.Minute
 	maxEligibleRTT    = 200 * time.Millisecond
@@ -73,6 +72,11 @@ const (
 	aiRejectWindow      = 5 * time.Second
 	aiRejectsToHandOver = 15
 )
+
+// lightPool are the powerups a ghost (an eliminated kart in a battle or Last Man Standing) draws from item boxes when
+// the race allows ghost items. Only those in the agreed pool, of the lobby's packs and not switched off by custom
+// odds take part, with equal weights.
+var lightPool = []string{"mhk3.soap_cannon", "mhk2.turbo_can", "tincan.turbooil", "mhkt.oil", "mhke.water_bomb"}
 
 // env is how a race acts on the world; the Engine implements it, unit tests record it.
 type env interface {
@@ -174,6 +178,9 @@ type raceState struct {
 
 func newRaceState(id uint64, spec Spec, seats []*seat, e env, cat Catalog, log *slog.Logger, seed [32]byte,
 	now time.Time) *raceState {
+	if spec.FinishWait == 0 {
+		spec.FinishWait = proto.DefaultFinishWait
+	}
 	rs := &raceState{
 		id:        id,
 		spec:      spec,
@@ -413,14 +420,16 @@ func loadHash(m *proto.RaceLoaded) [32]byte {
 // resolves cross-pack specials that the others lack, and nobody may hold a powerup outside the lobby's packs. The
 // pool of random specials and the random special items are filtered the same way.
 func (rs *raceState) lobbySpecials(m *proto.RaceLoaded) {
-	outside := func(id string) bool {
-		pack := packOf(id)
-		return !strings.EqualFold(pack, gamePack) &&
-			!slices.ContainsFunc(rs.spec.Packs, func(p string) bool { return strings.EqualFold(p, pack) })
-	}
-	m.Specials = slices.DeleteFunc(m.Specials, func(sp proto.Special) bool { return outside(sp.PowerupID) })
-	m.SpecialPool = slices.DeleteFunc(m.SpecialPool, outside)
-	m.RandomSpecials = slices.DeleteFunc(m.RandomSpecials, outside)
+	m.Specials = slices.DeleteFunc(m.Specials, func(sp proto.Special) bool { return rs.outsideLobby(sp.PowerupID) })
+	m.SpecialPool = slices.DeleteFunc(m.SpecialPool, rs.outsideLobby)
+	m.RandomSpecials = slices.DeleteFunc(m.RandomSpecials, rs.outsideLobby)
+}
+
+// outsideLobby reports whether a content id belongs to neither a lobby pack nor the built-in game pack.
+func (rs *raceState) outsideLobby(id string) bool {
+	pack := packOf(id)
+	return !strings.EqualFold(pack, gamePack) &&
+		!slices.ContainsFunc(rs.spec.Packs, func(p string) bool { return strings.EqualFold(p, pack) })
 }
 
 func (rs *raceState) onLoaded(s *seat, m *proto.RaceLoaded, now time.Time) {
@@ -605,7 +614,9 @@ func (rs *raceState) deny(s, k *seat, box uint16, reason uint8, why string, args
 }
 
 // onPickup arbitrates a box pickup of the sender's kart or, from the AI host, of an AI kart. AI pickups have no
-// distance check (their host is trusted with them) and never strike; their grant goes to every racer.
+// distance check (their host is trusted with them) and never strike; their grant goes to every racer. A ghost (an
+// eliminated kart) takes a box only when the race allows ghost items, and then draws from the light pool whatever
+// the box holds. Otherwise it drives through and the box stays.
 func (rs *raceState) onPickup(s *seat, m *proto.ItemPickup, now time.Time) {
 	k := rs.kart(s, m.Slot)
 	if k == nil {
@@ -615,9 +626,12 @@ func (rs *raceState) onPickup(s *seat, m *proto.ItemPickup, now time.Time) {
 		rs.debug("item pickup ignored (items off or not racing)", k, "box", m.BoxID)
 		return
 	}
-	if int(m.BoxID) >= len(rs.agreed.Boxes) || now.Before(rs.goAt) || k.eliminated {
-		rs.deny(s, k, m.BoxID, proto.DenyNotAvailable, "unknown box, before GO or eliminated", "boxes",
-			len(rs.agreed.Boxes))
+	if int(m.BoxID) >= len(rs.agreed.Boxes) || now.Before(rs.goAt) {
+		rs.deny(s, k, m.BoxID, proto.DenyNotAvailable, "unknown box or before GO", "boxes", len(rs.agreed.Boxes))
+		return
+	}
+	if k.eliminated && !rs.spec.GhostItems {
+		rs.deny(s, k, m.BoxID, proto.DenyCannotReceive, "ghost without ghost items")
 		return
 	}
 	box := &rs.agreed.Boxes[m.BoxID]
@@ -640,6 +654,13 @@ func (rs *raceState) onPickup(s *seat, m *proto.ItemPickup, now time.Time) {
 		return
 	}
 	id, charges := rs.roll(k, box.Fixed)
+	if k.eliminated {
+		// The box stays for the karts still in, so the ghost's client puts it back (reason 3).
+		if id, charges = rs.rollLight(); id == "" {
+			rs.deny(s, k, m.BoxID, proto.DenyCannotReceive, "no light powerup for a ghost")
+			return
+		}
+	}
 	if id == "" {
 		rs.deny(s, k, m.BoxID, proto.DenyNotAvailable, "nothing to roll (empty pool or odds)")
 		return
@@ -694,6 +715,35 @@ func (rs *raceState) roll(s *seat, fixed string) (string, uint8) {
 	return rs.agreed.Pool[i].PowerupID, rs.chargesOf(rs.agreed.Pool[i].PowerupID)
 }
 
+// rollLight draws a ghost's powerup from the light pool with equal weights ("" when none of it is available).
+func (rs *raceState) rollLight() (string, uint8) {
+	var ids []string
+	for i := range rs.agreed.Pool {
+		id := rs.agreed.Pool[i].PowerupID
+		light := slices.ContainsFunc(lightPool, func(l string) bool { return strings.EqualFold(l, id) })
+		if !light || rs.outsideLobby(id) || len(rs.spec.ItemOdds) > 0 && oddsPercent(rs.spec.ItemOdds, id) <= 0 {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return "", 0
+	}
+	id := ids[rs.rng.IntN(len(ids))]
+	return id, rs.chargesOf(id)
+}
+
+// oddsPercent is the percent custom odds give a powerup, 0 when they do not list it (custom odds switch off what they
+// leave out).
+func oddsPercent(odds []proto.ItemOdds, id string) float32 {
+	for _, o := range odds {
+		if o.PowerupID == id {
+			return o.Percent
+		}
+	}
+	return 0
+}
+
 func (rs *raceState) chargesOf(id string) uint8 {
 	for i := range rs.agreed.Pool {
 		if p := &rs.agreed.Pool[i]; p.PowerupID == id {
@@ -707,7 +757,7 @@ func (rs *raceState) chargesOf(id string) uint8 {
 	return 1
 }
 
-// ranking returns the racers still in the race, leader first: finishers in finish order, then by raceDistance.
+// ranking returns the racers still in the race, leader first (compare).
 func (rs *raceState) ranking() []*seat {
 	var in []*seat
 	for _, s := range rs.seats {
@@ -715,18 +765,33 @@ func (rs *raceState) ranking() []*seat {
 			in = append(in, s)
 		}
 	}
-	slices.SortStableFunc(in, func(a, b *seat) int {
+	slices.SortStableFunc(in, rs.compare)
+	return in
+}
+
+// compare orders two racers still in the race. Finishers come first, by laps completed (more first, they differ
+// only when karts finish at the line with fewer laps) and then by finish time. The others follow by raceDistance. In
+// Last Man Standing the knocked-out karts come last, the last one out first.
+func (rs *raceState) compare(a, b *seat) int {
+	if rs.spec.Mode == ModeLastManStanding && (a.eliminated || b.eliminated) {
 		switch {
-		case a.finished && b.finished:
-			return cmp.Or(cmp.Compare(a.finishMs, b.finishMs), a.finishAt.Compare(b.finishAt))
-		case a.finished:
-			return -1
-		case b.finished:
+		case a.eliminated && b.eliminated:
+			return cmp.Compare(b.elimOrder, a.elimOrder)
+		case a.eliminated:
 			return 1
 		}
-		return cmp.Compare(b.state.RaceDistance, a.state.RaceDistance)
-	})
-	return in
+		return -1
+	}
+	switch {
+	case a.finished && b.finished:
+		return cmp.Or(cmp.Compare(b.finishLaps, a.finishLaps), cmp.Compare(a.finishMs, b.finishMs),
+			a.finishAt.Compare(b.finishAt))
+	case a.finished:
+		return -1
+	case b.finished:
+		return 1
+	}
+	return cmp.Compare(b.state.RaceDistance, a.state.RaceDistance)
 }
 
 // positionFraction is (position − 1) / (racers − 1); battles and single racers use 0.5.
@@ -792,14 +857,14 @@ func drawPool(rng *rand.Rand, pool []proto.PoolEntry, odds []proto.ItemOdds, f f
 }
 
 // onUse arbitrates an item use of the sender's kart or, from the AI host, of an AI kart (use id
-// (aiSlot + 1) << 24 | n). It is relayed to everyone but the sender.
+// (aiSlot + 1) << 24 | n). It is relayed to everyone but the sender. Ghosts use their items like everybody.
 func (rs *raceState) onUse(s *seat, m *proto.ItemUse, now time.Time) {
 	k := rs.kart(s, m.Slot)
 	if k == nil {
 		return
 	}
-	if !rs.arbitrated() || k.eliminated {
-		rs.debug("item use ignored (not racing or eliminated)", k, "use", m.UseID)
+	if !rs.arbitrated() {
+		rs.debug("item use ignored (not racing)", k, "use", m.UseID)
 		return
 	}
 	reject := func(reason uint8, why string) {
@@ -885,10 +950,15 @@ func (rs *raceState) grantRandomSpecial(s, k *seat, tick uint32, now time.Time) 
 
 // --- hits ---
 
-// onHitTaken relays a hit the victim (the sender's kart, or an AI kart from the AI host) applied to itself.
+// onHitTaken relays a hit the victim (the sender's kart, or an AI kart from the AI host) applied to itself. Hits by
+// other karts on a ghost are denied (not relayed), ghosts are immune to them.
 func (rs *raceState) onHitTaken(s *seat, m *proto.HitTaken, now time.Time) {
 	v := rs.kart(s, m.Slot)
 	if v == nil || !rs.arbitrated() {
+		return
+	}
+	if v.eliminated && m.AttackerSlot != proto.NoSlot && m.AttackerSlot != v.slot {
+		rs.debug("hit on a ghost denied", v, "use", m.UseID, "attacker", m.AttackerSlot)
 		return
 	}
 	if m.AttackerSlot != proto.NoSlot && rs.seatAt(m.AttackerSlot) == nil {
@@ -913,7 +983,7 @@ func (rs *raceState) onHitSeen(obs *seat, m *proto.HitSeen, now time.Time) {
 		return
 	}
 	victim := rs.seatAt(m.VictimSlot)
-	if victim == nil || victim.ai || victim == obs || victim.out || rs.uses[m.UseID] == nil {
+	if victim == nil || victim.ai || victim == obs || victim.out || victim.eliminated || rs.uses[m.UseID] == nil {
 		return
 	}
 	k := hitKey{victim.slot, m.UseID}
@@ -939,7 +1009,7 @@ func (rs *raceState) tickHits(now time.Time) {
 	for k, c := range rs.claims {
 		victim := rs.seats[k.victim]
 		switch {
-		case victim.out:
+		case victim.out || victim.eliminated:
 			delete(rs.claims, k)
 		case !c.forced && !now.Before(c.decideAt):
 			if need := rs.observerThreshold(victim); len(c.claimers) < need {
@@ -965,7 +1035,8 @@ func (rs *raceState) tickHits(now time.Time) {
 // --- finish, battles, bridges ---
 
 // onFinished takes the finish of the sender's kart or, from the AI host, of an AI kart. A time the server cannot
-// believe is replaced by its clock (a strike for humans).
+// believe is replaced by its clock (a strike for humans). Once a kart finished an endAtLine race, the others finish
+// with fewer lap times at their next line crossing.
 func (rs *raceState) onFinished(s *seat, m *proto.Finished, now time.Time) {
 	k := rs.kart(s, m.Slot)
 	if k == nil {
@@ -979,18 +1050,22 @@ func (rs *raceState) onFinished(s *seat, m *proto.Finished, now time.Time) {
 		return
 	}
 	elapsed := now.Sub(rs.goAt)
-	k.finishMs = m.FinishMs
-	plausible := finishPlausible(m, elapsed, s.rttOr(0), rs.agreed.Laps)
+	laps := rs.agreed.Laps
+	atLine := rs.spec.Mode == ModeRace && rs.spec.EndAtLine && !rs.firstFinish.IsZero()
+	k.finishMs, k.finishLaps = m.FinishMs, int(laps)
+	plausible := finishPlausible(m, elapsed, s.rttOr(0), laps, atLine)
 	if !plausible {
 		rs.strike(k, "finish time or laps disagree with the server", now)
 		k.finishMs = int32(elapsed.Milliseconds())
+	} else if atLine {
+		k.finishLaps = len(m.LapMs)
 	}
 	if k.ai {
 		rs.log.Info("AI finished", "slot", k.slot, "claimedMs", m.FinishMs, "takenMs", k.finishMs,
-			"plausible", plausible, "host", s.slot)
+			"plausible", plausible, "host", s.slot, "laps", k.finishLaps)
 	} else {
 		rs.debug("finished", k, "claimedMs", m.FinishMs, "serverMs", elapsed.Milliseconds(), "takenMs", k.finishMs,
-			"laps", len(m.LapMs), "raceLaps", rs.agreed.Laps, "plausible", plausible, "tick", m.Tick)
+			"laps", len(m.LapMs), "raceLaps", laps, "plausible", plausible, "tick", m.Tick, "atLine", atLine)
 	}
 	k.finished, k.finishAt, k.lapMs = true, now, m.LapMs
 	if rs.firstFinish.IsZero() {
@@ -1001,21 +1076,29 @@ func (rs *raceState) onFinished(s *seat, m *proto.Finished, now time.Time) {
 	rs.checkEnd(now)
 }
 
-// finishPlausible: the claimed time is within RTT + 1 s of the server's clock since GO and the lap count matches.
-func finishPlausible(m *proto.Finished, elapsed, rtt time.Duration, laps uint8) bool {
+// finishPlausible checks that the claimed time is within RTT + 1 s of the server's clock since GO and that the lap
+// count matches the race's. Finishing at the line (atLine) allows fewer lap times too.
+func finishPlausible(m *proto.Finished, elapsed, rtt time.Duration, laps uint8, atLine bool) bool {
 	diff := time.Duration(m.FinishMs)*time.Millisecond - elapsed
-	return diff.Abs() <= rtt+finishTolerance && len(m.LapMs) == int(laps)
+	n := len(m.LapMs)
+	return diff.Abs() <= rtt+finishTolerance && (n == int(laps) || atLine && n < int(laps))
 }
 
-// onEliminatedSelf takes a battle elimination of the sender's kart or, from the AI host, of an AI kart.
+// onEliminatedSelf takes a battle elimination of the sender's kart or, from the AI host, of an AI kart. A ghost
+// scores nothing, so an elimination it caused names no attacker.
 func (rs *raceState) onEliminatedSelf(s *seat, m *proto.EliminatedSelf, now time.Time) {
 	k := rs.kart(s, m.Slot)
 	if k == nil || !rs.arbitrated() || rs.spec.Mode != ModeBattle || now.Before(rs.goAt) || k.eliminated {
 		return
 	}
-	rs.eliminate(k, m.AttackerSlot, m.Tick, now)
+	attacker := m.AttackerSlot
+	if a := rs.seatAt(attacker); a != nil && a.eliminated {
+		attacker = proto.NoSlot
+	}
+	rs.eliminate(k, attacker, m.Tick, now)
 }
 
+// eliminate takes a kart out of a battle or Last Man Standing. It drives on as a ghost and loses its item.
 func (rs *raceState) eliminate(s *seat, attacker uint8, tick uint32, now time.Time) {
 	rs.elimCount++
 	s.eliminated, s.elimOrder, s.elimAt = true, rs.elimCount, now
@@ -1024,6 +1107,66 @@ func (rs *raceState) eliminate(s *seat, attacker uint8, tick uint32, now time.Ti
 	rs.pushAll(proto.PushEliminated, &proto.Eliminated{RaceID: rs.id, Slot: s.slot, AttackerSlot: attacker,
 		Tick: tick}, nil)
 	rs.checkEnd(now)
+}
+
+// tickKnockouts runs the knockouts of Last Man Standing as the clients' LastManStandingRules.KnockOutNext does. The
+// lap being decided is the one after the knockouts so far. Once every kart still in but one has completed it, the
+// kart furthest behind is eliminated. Karts completing it in the same step leave the one behind as the last.
+func (rs *raceState) tickKnockouts(now time.Time) {
+	if rs.spec.Mode != ModeLastManStanding || now.Before(rs.goAt) {
+		return
+	}
+	for rs.phase == phaseRacing {
+		lap := rs.elimCount + 1
+		alive, done := 0, 0
+		var last *seat
+		for _, s := range rs.seats {
+			if s.out || s.eliminated {
+				continue
+			}
+			alive++
+			if rs.lapsDone(s) >= lap {
+				done++
+			}
+			if last == nil || behind(s, last) {
+				last = s
+			}
+		}
+		if alive < 2 || done < alive-1 {
+			return
+		}
+		rs.log.Info("knocked out", "slot", last.slot, "account", last.racer.AccountID, "lap", lap,
+			"distance", last.state.RaceDistance)
+		rs.eliminate(last, proto.NoSlot, rs.raceTick(now), now)
+	}
+}
+
+// lineDone reports whether a kart completed the race. Its Finished arrived, or its latest state carries the finished
+// flag (Last Man Standing clients send no Finished).
+func lineDone(s *seat) bool { return s.finished || s.hasState && s.state.Flags&proto.KartFinished != 0 }
+
+// lapsDone is how many laps a kart completed. A finisher completed its finish laps, a kart whose state says it
+// finished the race's laps, any other kart its state's lap (the current one, 1-based) minus one.
+func (rs *raceState) lapsDone(s *seat) int {
+	switch {
+	case s.finished:
+		return s.finishLaps
+	case lineDone(s):
+		return int(rs.agreed.Laps)
+	}
+	return max(int(s.state.Lap)-1, 0)
+}
+
+// behind reports whether kart a is further behind than b. A finisher has driven the whole race, so it is ahead of
+// every other kart, and between two finishers the later one is behind. Other karts compare their race distance.
+func behind(a, b *seat) bool {
+	if a.finished && b.finished {
+		return a.finishMs > b.finishMs
+	}
+	if a.finished || b.finished {
+		return b.finished
+	}
+	return a.state.RaceDistance < b.state.RaceDistance
 }
 
 // tickHealth eliminates battle racers whose own states have shown health 0 for 2 s without EliminatedSelf: what
@@ -1424,20 +1567,22 @@ func (rs *raceState) tick(now time.Time) {
 		rs.tickHits(now)
 		rs.tickProjectiles(now)
 		rs.tickHealth(now)
+		rs.tickKnockouts(now)
 		rs.tickBridges(now)
 		rs.tickUnknown(now)
 		rs.checkEnd(now)
 	}
 }
 
-// checkEnd ends the race when no human is left; races when every kart finished, 30 s after the first finisher
-// (human or AI) or after 20 min; battles when at most one kart is alive (of a battle that started with two or
-// more), when no human is alive, or after 4 min.
+// checkEnd ends the race when no human is left. Races end when every kart finished, finishWait after the first
+// finisher (human or AI) or after 20 min. Battles end when at most one kart is alive (of a battle that started with two
+// or more), when no human is alive, or after 4 min. Last Man Standing ends like a battle but after 20 min, and also
+// when every kart still in finished. Ghosts are never alive.
 func (rs *raceState) checkEnd(now time.Time) {
 	if rs.phase == phaseEnded {
 		return
 	}
-	humans, alive, humansAlive, unfinished := 0, 0, 0, 0
+	humans, alive, humansAlive, unfinished, aliveUnfinished := 0, 0, 0, 0, 0
 	for _, s := range rs.seats {
 		if s.out {
 			continue
@@ -1449,6 +1594,9 @@ func (rs *raceState) checkEnd(now time.Time) {
 			alive++
 			if !s.ai {
 				humansAlive++
+			}
+			if !lineDone(s) {
+				aliveUnfinished++
 			}
 		}
 		if !s.finished {
@@ -1463,16 +1611,19 @@ func (rs *raceState) checkEnd(now time.Time) {
 		return
 	}
 	since := now.Sub(rs.goAt)
-	switch {
-	case rs.spec.Mode == ModeBattle:
-		if (alive <= 1 && len(rs.seats) > 1) || humansAlive == 0 || since >= battleTimeLimit {
-			rs.end(now)
-		}
+	lastOne := alive <= 1 && len(rs.seats) > 1
+	var done bool
+	switch rs.spec.Mode {
+	case ModeBattle:
+		done = lastOne || humansAlive == 0 || since >= battleTimeLimit
+	case ModeLastManStanding:
+		done = lastOne || humansAlive == 0 || aliveUnfinished == 0 || since >= raceTimeLimit
 	default:
-		if unfinished == 0 || since >= raceTimeLimit ||
-			(!rs.firstFinish.IsZero() && now.Sub(rs.firstFinish) >= afterFirstFinish) {
-			rs.end(now)
-		}
+		wait := time.Duration(rs.spec.FinishWait) * time.Second
+		done = unfinished == 0 || since >= raceTimeLimit || (!rs.firstFinish.IsZero() && now.Sub(rs.firstFinish) >= wait)
+	}
+	if done {
+		rs.end(now)
 	}
 }
 
@@ -1499,9 +1650,11 @@ func (rs *raceState) end(now time.Time) {
 	rs.env.finished(rs.id, placements)
 }
 
-// placements orders every kart, AI included: race mode finishers by time, then DNF by distance (AI: from the AI
-// host's AiStates); battles survivors by health, then eliminated karts by reverse elimination order (both count as
-// finished, FinishMs = time survived); racers that left last, latest leaver first.
+// placements orders every kart, AI included. Race mode ranks finishers by laps completed and time, then DNF karts by
+// distance (AI from the AI host's AiStates). Battles rank survivors by health, then eliminated karts by reverse
+// elimination order (both count as finished, FinishMs = time survived). Last Man Standing ranks the karts still in by
+// distance and then the knocked-out karts, the last one out first (all count as finished, FinishMs = their finish,
+// their knockout or the end). Racers that left come last, latest leaver first.
 func (rs *raceState) placements(now time.Time) []Placement {
 	var stayed, gone []*seat
 	for _, s := range rs.seats {
@@ -1528,15 +1681,26 @@ func (rs *raceState) placements(now time.Time) []Placement {
 	} else {
 		stayed = rs.ranking()
 	}
+	winnerLaps := 0
+	for _, s := range stayed {
+		if s.finished {
+			winnerLaps = max(winnerLaps, s.finishLaps)
+		}
+	}
+	started := rs.phase == phaseEnded && !rs.goAt.IsZero() && !now.Before(rs.goAt)
 	out := make([]Placement, 0, len(rs.seats))
 	add := func(s *seat, outcome Outcome, finishMs int32) {
-		out = append(out, Placement{Slot: s.slot, AccountID: s.racer.AccountID, Username: s.racer.Username,
+		p := Placement{Slot: s.slot, AccountID: s.racer.AccountID, Username: s.racer.Username,
 			Position: uint8(len(out) + 1), FinishMs: finishMs, Outcome: outcome, AI: s.ai,
-			CharacterID: s.racer.CharacterID})
+			CharacterID: s.racer.CharacterID}
+		if rs.spec.Mode == ModeRace && rs.spec.EndAtLine && outcome == OutcomeFinished {
+			p.LapsDown = uint8(min(max(winnerLaps-s.finishLaps, 0), math.MaxUint8))
+		}
+		out = append(out, p)
 	}
 	for _, s := range stayed {
 		switch {
-		case battle && rs.phase == phaseEnded && !rs.goAt.IsZero() && !now.Before(rs.goAt):
+		case (battle || rs.spec.Mode == ModeLastManStanding && !s.finished) && started:
 			survived := now
 			if s.eliminated {
 				survived = s.elimAt

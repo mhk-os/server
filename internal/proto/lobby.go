@@ -51,6 +51,10 @@ const (
 	MaxCupTracks      = 16 // StartCup.trackIds and LobbyState.cupTrackIds: a cup's races, at most a set's
 	MaxKickReason     = 256
 	MaxLobbyMessage   = 256
+	// RoomSettings.finishWait is how many seconds a race goes on after its first finisher.
+	MinFinishWait     = 10
+	MaxFinishWait     = 300
+	DefaultFinishWait = 30
 
 	packRefMinSize       = 1 + 1
 	manifestItemMinSize  = 1 + 1 + 4
@@ -58,7 +62,7 @@ const (
 	lobbySummaryMinSize  = 8 + 1 + 1 + 2 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 4 + 1 + 1 + 1 + 1
 	lobbyMemberMinSize   = 8 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 2 + 4 + 8 + 1
 	lobbyVoteMinSize     = 8 + 1 + 1
-	raceResultRowMinSize = 1 + 8 + 1 + 1 + 4 + 4 + 4 + 1 + 1 + 1
+	raceResultRowMinSize = 1 + 8 + 1 + 1 + 4 + 4 + 4 + 1 + 1 + 1 + 1
 	aiDriverMinSize      = 1 + 1 + 4
 )
 
@@ -71,13 +75,17 @@ const (
 	ContentEffect    uint8 = 5
 	ContentCup       uint8 = 6
 	ContentArena     uint8 = 7 // battle arena: a track with the arena layout
+	// ContentRaceableArena is a track with the arena layout that also hosts races. It counts as a race track and as
+	// an arena wherever lobbies check track kinds.
+	ContentRaceableArena uint8 = 8
 )
 
 // Room modes (RoomSettings.mode, LobbySummary.mode).
 const (
-	RoomRaceSet      uint8 = 0
-	RoomBattleSet    uint8 = 1
-	RoomChampionship uint8 = 2
+	RoomRaceSet         uint8 = 0
+	RoomBattleSet       uint8 = 1
+	RoomChampionship    uint8 = 2
+	RoomLastManStanding uint8 = 3 // Last Man Standing set on race tracks, the server sets the laps
 )
 
 // Lobby kinds.
@@ -266,6 +274,9 @@ type RoomSettings struct {
 	RacesPerSet uint8
 	CupID       string
 	TrackIDs    []string // championship without a cup: the custom track list in race order
+	FinishWait  uint16   // seconds a race goes on after its first finisher (MinFinishWait-MaxFinishWait)
+	EndAtLine   bool     // after the first finish every kart finishes at its next line crossing
+	GhostItems  bool     // eliminated karts (battle, Last Man Standing) pick up light powerups
 }
 
 func (m *RoomSettings) Encode(w *wire.Writer) {
@@ -283,6 +294,9 @@ func (m *RoomSettings) Encode(w *wire.Writer) {
 	w.U8(m.RacesPerSet)
 	w.String(m.CupID)
 	encodeStrings(w, m.TrackIDs)
+	w.U16(m.FinishWait)
+	w.Bool(m.EndAtLine)
+	w.Bool(m.GhostItems)
 }
 
 func (m *RoomSettings) Decode(r *wire.Reader) error {
@@ -300,6 +314,9 @@ func (m *RoomSettings) Decode(r *wire.Reader) error {
 	m.RacesPerSet = r.U8()
 	m.CupID = r.String(MaxContentID)
 	m.TrackIDs = decodeStrings(r, MaxCustomTracks, MaxTrackID)
+	m.FinishWait = r.U16()
+	m.EndAtLine = r.Bool()
+	m.GhostItems = r.Bool()
 	return r.Err()
 }
 
@@ -451,6 +468,7 @@ type RaceResultRow struct {
 	Outcome     uint8
 	AI          bool
 	CharacterID string
+	LapsDown    uint8 // whole laps a finisher was behind the winner when it finished at the line (endAtLine)
 }
 
 func (m *RaceResultRow) Encode(w *wire.Writer) {
@@ -464,6 +482,7 @@ func (m *RaceResultRow) Encode(w *wire.Writer) {
 	w.U8(m.Outcome)
 	w.Bool(m.AI)
 	w.String(m.CharacterID)
+	w.U8(m.LapsDown)
 }
 
 func (m *RaceResultRow) Decode(r *wire.Reader) error {
@@ -477,6 +496,7 @@ func (m *RaceResultRow) Decode(r *wire.Reader) error {
 	m.Outcome = r.U8()
 	m.AI = r.Bool()
 	m.CharacterID = r.String(MaxContentID)
+	m.LapsDown = r.U8()
 	return r.Err()
 }
 

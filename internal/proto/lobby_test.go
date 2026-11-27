@@ -18,13 +18,13 @@ func sampleSettings() RoomSettings {
 		Name: "Hühner-Cup", Mode: RoomChampionship, Packs: []string{"mhk2", "tincan"}, Anticheat: true,
 		EngineClass: 1, Laps: 5, Items: true, ItemOdds: []ItemOdds{{"mhk2.rocket", 25}, {"mhk2.oil", 75}},
 		MaxAI: 7, MaxPlayers: 8, TrackPick: PickOwner, RacesPerSet: 3, CupID: "",
-		TrackIDs: []string{"mhk2.rome", "mhk2.alps", "mhk2.rome"},
+		TrackIDs: []string{"mhk2.rome", "mhk2.alps", "mhk2.rome"}, FinishWait: 45, EndAtLine: true, GhostItems: true,
 	}
 }
 
 func sampleRow(slot uint8) RaceResultRow {
 	r := RaceResultRow{Slot: slot, AccountID: 10 + uint64(slot), Username: "Kurt", Position: slot + 1,
-		FinishMs: 95_000, Points: 12, SetPoints: 27, Outcome: 0, CharacterID: "mhk2.char.kurt"}
+		FinishMs: 95_000, Points: 12, SetPoints: 27, Outcome: 0, CharacterID: "mhk2.char.kurt", LapsDown: slot}
 	if slot == 3 {
 		r.AccountID, r.Username, r.AI = 0, "", true
 	}
@@ -175,11 +175,11 @@ func TestPlatformOf(t *testing.T) {
 
 func TestRaceResultRowBytes(t *testing.T) {
 	r := RaceResultRow{Slot: 1, AccountID: 0, Username: "", Position: 3, FinishMs: 4, Points: 5, SetPoints: 6,
-		Outcome: 1, AI: true, CharacterID: "c"}
+		Outcome: 1, AI: true, CharacterID: "c", LapsDown: 2}
 	want := strings.Join([]string{
 		"01", "0000000000000000", "00", "03", // slot, accountId, username, position
 		"04000000", "05000000", "06000000", // finishMs, points, setPoints
-		"01", "01", "0163", // outcome, ai, characterId
+		"01", "01", "0163", "02", // outcome, ai, characterId, lapsDown
 	}, "")
 	b := pinHex(t, &r, want)
 	if raceResultRowMinSize != len(b)-1 {
@@ -190,12 +190,13 @@ func TestRaceResultRowBytes(t *testing.T) {
 func TestRoomSettingsBytes(t *testing.T) {
 	s := RoomSettings{Name: "n", Mode: RoomChampionship, Packs: []string{"p"}, Anticheat: true, EngineClass: 2,
 		Laps: 3, Items: false, ItemOdds: []ItemOdds{{"x", 1.5}}, MaxAI: 9, MaxPlayers: 10, TrackPick: PickOwner,
-		RacesPerSet: 2, CupID: "", TrackIDs: []string{"a.b", "a.c"}}
+		RacesPerSet: 2, CupID: "", TrackIDs: []string{"a.b", "a.c"}, FinishWait: 45, EndAtLine: true, GhostItems: false}
 	want := strings.Join([]string{
 		"016e", "02", "010170", "01", "02", "03", "00", // name, mode, packs, anticheat, engineClass, laps, items
 		"01" + "0178" + "0000c03f",   // itemOdds
 		"09", "0a", "00", "02", "00", // maxAi, maxPlayers, trackPick, racesPerSet, cupId
 		"02" + "03612e62" + "03612e63", // trackIds
+		"2d00", "01", "00",             // finishWait, endAtLine, ghostItems
 	}, "")
 	pinHex(t, &s, want)
 }
@@ -206,7 +207,7 @@ func TestLobbyStateBytes(t *testing.T) {
 		AIDrivers: []AIDriver{{CharacterID: "c", KartID: "k", SetPoints: -1}}, CupID: "c", CupTrackIDs: []string{"t"}}
 	z := func(n int) string { return strings.Repeat("00", n) }
 	want := strings.Join([]string{
-		z(lobbySummaryMinSize), "00", z(14), "00", // summary, code, settings, members
+		z(lobbySummaryMinSize), "00", z(18), "00", // summary, code, settings, members
 		z(8), "00", "00", "00", // phaseEnds, setRace, setSize, votes
 		"00", "00", z(8), "00", // trackId, variant, raceId, lastResults
 		"01" + "0163" + "016b" + "ffffffff", // aiDrivers
@@ -218,7 +219,7 @@ func TestLobbyStateBytes(t *testing.T) {
 	s.Votes = []LobbyVote{{AccountID: 9, TrackID: "t", Variant: "core.reverse"}}
 	s.TrackID, s.Variant = "t", "core.reverse"
 	pinHex(t, &s, strings.Join([]string{
-		z(lobbySummaryMinSize), "00", z(14), "00", // summary, code, settings, members
+		z(lobbySummaryMinSize), "00", z(18), "00", // summary, code, settings, members
 		z(8), "00", "00", // phaseEnds, setRace, setSize
 		"01" + "0900000000000000" + "0174" + "0c636f72652e72657665727365", // votes
 		"0174", "0c636f72652e72657665727365", z(8), "00", // trackId, variant, raceId, lastResults

@@ -174,7 +174,7 @@ func newFakeCatalog() *fakeCatalog {
 				it(proto.ContentPowerup, "mhk2.rocket"),
 				it(proto.ContentCup, "mhk2.cup")),
 			"mhk3":   it(proto.ContentTrack, "mhk3.paris"),
-			"tincan": it(proto.ContentKart, "tincan.can"),
+			"tincan": slices.Concat(it(proto.ContentKart, "tincan.can"), it(proto.ContentRaceableArena, "tincan.ring")),
 		},
 		hidden: map[uint64]map[string]bool{},
 	}

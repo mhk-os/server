@@ -162,6 +162,9 @@ type RaceSetup struct {
 	UDPKey      []byte
 	SetRace     uint8
 	SetSize     uint8
+	FinishWait  uint16 // seconds the race goes on after its first finisher
+	EndAtLine   bool   // after the first finish every kart finishes at its next line crossing
+	GhostItems  bool   // eliminated karts pick up light powerups
 }
 
 func (m *RaceSetup) Encode(w *wire.Writer) {
@@ -187,6 +190,9 @@ func (m *RaceSetup) Encode(w *wire.Writer) {
 	w.Raw(m.UDPKey)
 	w.U8(m.SetRace)
 	w.U8(m.SetSize)
+	w.U16(m.FinishWait)
+	w.Bool(m.EndAtLine)
+	w.Bool(m.GhostItems)
 }
 
 func (m *RaceSetup) Decode(r *wire.Reader) error {
@@ -212,6 +218,9 @@ func (m *RaceSetup) Decode(r *wire.Reader) error {
 	m.UDPKey = r.Raw(UDPKeySize)
 	m.SetRace = r.U8()
 	m.SetSize = r.U8()
+	m.FinishWait = r.U16()
+	m.EndAtLine = r.Bool()
+	m.GhostItems = r.Bool()
 	return r.Err()
 }
 
@@ -498,7 +507,7 @@ func (m *PlayerLeftRace) Decode(r *wire.Reader) error {
 	return r.Err()
 }
 
-// Eliminated is push 525 (battles).
+// Eliminated is push 525 (battles and Last Man Standing).
 type Eliminated struct {
 	RaceID       uint64
 	Slot         uint8

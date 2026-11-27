@@ -46,6 +46,9 @@ type seat struct {
 	finishMs int32
 	finishAt time.Time
 	lapMs    []int32
+	// finishLaps is how many laps the kart completed when it finished, the race's laps unless it finished at the
+	// line with fewer (endAtLine).
+	finishLaps int
 
 	eliminated     bool
 	elimOrder      int

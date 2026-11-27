@@ -111,13 +111,13 @@ func TestParseRejects(t *testing.T) {
 		{"variant too long", func(g *ghosttest.Ghost) {
 			g.Header.Variant = strings.Repeat("a", 64) + "+" + strings.Repeat("b", 64)
 		}, nil, "variant"},
-		{"engine class 3", func(g *ghosttest.Ghost) { g.Header.EngineClass = 3 }, nil, "engine class"},
+		{"engine class 5", func(g *ghosttest.Ghost) { g.Header.EngineClass = 5 }, nil, "engine class"},
 		{"engine class -1", func(g *ghosttest.Ghost) { g.Header.EngineClass = -1 }, nil, "engine class"},
 		{"zero laps", func(g *ghosttest.Ghost) { g.Header.Laps = 0; g.Header.LapTimes = nil }, nil, "lap count"},
-		{"100 lap times", func(g *ghosttest.Ghost) {
-			g.Header.Laps = 100
-			g.Header.LapTimes = make([]float32, 100)
-		}, nil, "lap times (at most 99)"},
+		{"101 lap times", func(g *ghosttest.Ghost) {
+			g.Header.Laps = 101
+			g.Header.LapTimes = make([]float32, 101)
+		}, nil, "lap times (at most 100)"},
 		{"laps vs lap times", func(g *ghosttest.Ghost) { g.Header.Laps = 2 }, nil, "3 lap times for 2 laps"},
 		{"tick 1/25", func(g *ghosttest.Ghost) { g.Header.TickSeconds = 1.0 / 25 }, nil, "tick"},
 		{"tick 1/300", func(g *ghosttest.Ghost) { g.Header.TickSeconds = 1.0 / 300 }, nil, "tick"},

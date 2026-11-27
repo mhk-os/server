@@ -111,7 +111,7 @@ Must be the first request of a connection; anything else first closes the connec
 | Field | Type | |
 | ------- | ------ | - |
 | magic | u32 | `0x4F4B484D` (bytes `M H K O`) |
-| protocol | u16 | **6** |
+| protocol | u16 | **7** |
 | gameCommit | string ≤ 40 | `BuildInfo.Commit` |
 | gameBuild | i32 | `BuildInfo.Number` |
 | rulesVersion | i32 | `RulesVersion.Current` |
@@ -249,7 +249,7 @@ data; older clients ignore the unknown push and get the change with their next `
 
 Every account has a public mini-profile. **Score** grows with online races (race sets, battle sets, championship
 rooms): after each race with at least **two human racers** the server adds the race's points (the position points
-of `RaceResultRow.points`: 15, 12, 10, 8, 7, 6, 5, 4, 3, 2 for places 1–10, 1 for every later finished place, DNF 0)
+of `RaceResultRow.points`: 15, 12, 10, 8, 7, 6, 5, 4, 3, 2 for places 1–10, finished or DNF, nothing for later places)
 to the score of every human racer; places count AI karts like humans. A race with one human (against AI or alone)
 awards nothing, AI drivers have no score, kicked racers get nothing. The same race also counts `races` (every human
 who raced it, whatever the outcome), `wins` (position 1, finished) and `podiums` (position 1–3, finished). **Rank** =
@@ -373,7 +373,7 @@ for the 2000 most unlocked achievements (most first, ties by id).
 - **Versions** (see "Versions and track variants"): a ghost header records the run's `rulesVersion`, `trackVersion`
   (the version of the run's track variant) and `kartVersion`.
 - **Board**: runs that are comparable: same `trackId` (case-insensitive), `trackVersion`, `variant`, `laps`,
-  `engineClass` (0–2) and `rulesVersion`. A new version of any of these starts a new board; older boards stay
+  `engineClass` (0–4) and `rulesVersion`. A new version of any of these starts a new board; older boards stay
   browsable ("archived" in the client: a board whose versions differ from the client's installed content).
 - **Ranked runs**: a run is ranked when it is visible (not hidden, see below) and **current**: its `kartVersion` is
   the highest `kartVersion` ever uploaded for its `kartId` (case-insensitive) on any board. Once a kart's new version
@@ -408,7 +408,7 @@ Rejected with `BadRequest` and a message naming the problem when any check fails
   f32, `speedScale` f32, `finishTime` f32, lap time count i32 + that many f32 `lapTimes`, `frameCount` i32;
 - header: `id` 32 hex chars; `trackId`, `trackPackId`, `kartId`, `characterId` 1–96 chars of `[A-Za-z0-9_.-]`;
   `rulesVersion`, `trackVersion` and `kartVersion` ≥ 1; `variant` a valid variant key (see "Versions and track
-  variants"); `engineClass` 0–2; `laps` 1–99 and equal to the lap time count;
+  variants"); `engineClass` 0–4; `laps` 1–100 and equal to the lap time count;
   `tickSeconds` within 1e-6 of 1/60 … 1/30 (any `1/n`, n = 30…240); `finishTime` > 0 and < 3 h; every lap time
   > 0; `sum(lapTimes) ≤ finishTime + 0.05 s` and the run-up from the grid to the first line crossing
   `finishTime − sum(lapTimes)` ≤ 60 s; `speedScale` finite and > 0; `frameCount` > 0,
@@ -425,11 +425,12 @@ the same account answers `duplicate` before these checks. All refusals but the f
 - The announcement is incomplete (no `ContentHello` on this connection yet, or manifests still owed): `BadRequest`
   "Your game hasn't sent its content yet. Try again in a moment." Clients announce first and retry.
 - The header `rulesVersion` differs from the announced one.
-- One of `kartId`, `characterId` (kind 3) and `trackId` (kind 1) is **replaced** on this connection: an announced
+- One of `kartId`, `characterId` (kind 3) and `trackId` (kind 1 or 8) is **replaced** on this connection: an announced
   pack P lists an item of that kind and id whose pack (`PackOf(id)`, the text before the first dot) is not P ("This
   run uses <id> replaced by <P>. Runs with modified content can't be uploaded.").
-- The announced manifest of `PackOf(trackId)` does not list the track, or lists it with a version **above** the
-  header `trackVersion` (a header version above the item's is fine: the variant's overlays add their bumps).
+- The announced manifest of `PackOf(trackId)` lists the track neither as a race track (kind 1) nor as a raceable arena
+  (kind 8), or lists it with a version **above** the header `trackVersion` (a header version above the item's is
+  fine: the variant's overlays add their bumps).
 - The announced manifest of `PackOf(kartId)` does not list the kart, or lists it with a version **other than** the
   header `kartVersion`.
 
@@ -464,7 +465,7 @@ the backstop for that.
 | country | string ≤ 2 | |
 | finishMs | i32 | |
 | bestLapMs | i32 | |
-| lapMs | list<i32> ≤ 99 | |
+| lapMs | list<i32> ≤ 100 | |
 | kartId | string ≤ 96 | |
 | kartVersion | i32 | header `kartVersion` |
 | characterId | string ≤ 96 | |
@@ -631,8 +632,9 @@ host.
 Clients describe the gameplay content of every enabled mod pack as a **pack manifest**: `packId`, `commit`
 (`ContentPack.version`), the client's `rulesVersion` and the items `(kind, id, version)` the pack registers, by the
 **effective** definition (after load-order overrides). Kinds: 1 race track, 2 kart, 3 character, 4 powerup,
-5 status effect, 6 cup, 7 battle arena (a track with the arena layout). `version` is the item's content version: ≥ 1
-for race tracks, karts and arenas (see "Versions and track variants"), 0 for the other kinds. The built-in `game`
+5 status effect, 6 cup, 7 battle arena (a track with the arena layout), 8 raceable arena (a track with the arena
+layout that also hosts races). `version` is the item's content version: ≥ 1 for race tracks, karts, arenas and
+raceable arenas (see "Versions and track variants"), 0 for the other kinds. The built-in `game`
 pack is announced like any other pack, with the game build's commit as its `commit`; lobbies do not list it but its
 items are lobby content.
 
@@ -641,8 +643,10 @@ decides for everybody announcing that pack version (ids and commits compare case
 announces `(packId, commit)` pairs; the server answers with the pack ids whose manifests it does not hold yet, and the
 client sends those (`ContentManifests`). Manifests nobody asked for are ignored. Lobby requests need a complete
 announcement (`BadRequest` "content not announced" otherwise); the latest complete announcement of an account counts
-for its lobby and race checks. Votes for Random draw a random race track (race lobbies) or arena (battle lobbies) of
-the lobby's packs that the manifests of every racing human list.
+for its lobby and race checks. Votes for Random draw a random race track (race and Last Man Standing lobbies) or
+arena (battle lobbies) of the lobby's packs that the manifests of every racing human list. A raceable arena (kind 8)
+counts as a race track and as an arena wherever lobbies check track kinds (votes, `StartRace`, Random draws, custom
+championship lists and owner cups).
 
 **Overrides**: an announced pack P **replaces** every item it lists whose id belongs to another pack
 (`PackOf(id)` ≠ P): by load order P's definition is the effective one. The server derives these from the announced
@@ -685,14 +689,16 @@ Instances exist per (category, `rulesVersion`) and, in anticheat categories, per
 category's packs and of `game`): `ListLobbies` and `QuickJoin` use the caller's, so players with different
 versions of a pack race in different instances. Per key there is always one instance with a free slot; when all are
 full a new one opens; an empty instance closes while another one of its key has room. Public lobbies hold
-**10 players**, race at **150cc** (engine class 2), track laps, items on with default odds. Flow, while at least
+**10 players**, race at **150cc** (engine class 2), track laps, items on with default odds and ghost items, finish
+wait 30 s, end at the line off. Flow, while at least
 **two humans** are in the lobby (**one** in AI categories): **Voting** (20 s or until everyone voted: each player
 votes a track/arena with a variant key, or Random; one vote is drawn at random and races in its variant, Random
 races a random lobby track in its default variant) → Loading → Countdown → Racing → Results (10 s) → after
 **4 races** SetResults (15 s, points reset, the AI drivers are drawn again) → Voting. Otherwise the lobby waits
 (phase Waiting, nothing starts by itself). Players joining during a race wait for the next one. Points per race by
-position (AI karts included): 15, 12, 10, 8, 7, 6, 5, 4, 3, 2 for places 1–10, 1 for every later finished place
-(DNF 0); battles rank survivors by health, then eliminated racers by reverse elimination order.
+position (AI karts included): 15, 12, 10, 8, 7, 6, 5, 4, 3, 2 for places 1–10, finished or DNF, nothing for later
+places; battles rank survivors by health, then eliminated racers by reverse elimination order. Last Man Standing
+and battles score with the same table.
 
 **Alone in a lobby without AI**: the lone member of a waiting public lobby of categories 1–10 may start a **solo
 race** (`StartRace`, own track and variant pick, or `""` = random lobby track in its default variant) against
@@ -712,6 +718,10 @@ names the track and its variant (`""` draws a random lobby track in its default 
 longest-present member becomes owner; an empty room closes. Joining follows the content rules above (anticheat
 rooms: the room's content set).
 
+**Last Man Standing rooms** (`mode` 3) race sets on race tracks under the same track rules as race sets (owner pick
+or vote, no owner cups). The server ignores `laps` (it stores 0) and races max(1, karts − 1) laps (see "Race rules
+(server)").
+
 **Championship rooms** (`mode` 2) race either a cup (`cupId`, the owner's client starts the cup's tracks in order)
 or a **custom track list** (`cupId` `""`, `trackIds`: 1–35 race tracks of the room's content, duplicates allowed,
 in race order). The set is the list: `racesPerSet` = the track count (the server sets it), and race n of the set
@@ -728,7 +738,7 @@ sends `""`, any other track is `BadRequest`). `LobbyState.cupId`/`cupTrackIds` s
 results end the room picks single tracks again in sets of `racesPerSet`. An `UpdateRoom` keeps a running cup while
 the new settings still allow it (owner pick, race mode, cup and tracks of the new packs); otherwise the cup ends and
 the set carries on as a normal one. Errors (`BadRequest` unless noted): not the owner or a public lobby
-(`Forbidden`), not waiting, inside a set, a vote, battle or championship room, a cup or track outside the room's
+(`Forbidden`), not waiting, inside a set, a vote, battle, championship or Last Man Standing room, a cup or track outside the room's
 content, no or more than 16 tracks, nobody with a loadout.
 
 ### AI drivers
@@ -808,11 +818,11 @@ content, no or more than 16 tracks, nobody with a loadout.
 | Field | Type | |
 | ------- | ------ | - |
 | name | string ≤ 32 | |
-| mode | u8 | 0 race set, 1 battle set, 2 championship (cup or custom track list) |
+| mode | u8 | 0 race set, 1 battle set, 2 championship (cup or custom track list), 3 Last Man Standing set |
 | packs | list<string ≤ 64> ≤ 32 | content packs of the room |
 | anticheat | bool | default true in the client |
-| engineClass | u8 | 0–2 |
-| laps | u8 | 0 = each track's default, else 1–99 |
+| engineClass | u8 | 0–4 (0 50cc, 1 100cc, 2 150cc, 3 200cc, 4 250cc) |
+| laps | u8 | 0 = each track's default, else 1–100 (ignored in Last Man Standing rooms) |
 | items | bool | |
 | itemOdds | list<(powerupId: string ≤ 96, percent: f32)> ≤ 64 | empty = default odds |
 | maxAi | u8 | most AI karts in a race: 0 = no AI, at most `maxPlayers` − 1 (see "AI drivers") |
@@ -821,6 +831,9 @@ content, no or more than 16 tracks, nobody with a loadout.
 | racesPerSet | u8 | 1–16; championship: the cup's track count (1–16), with a custom list the track count (set by the server) |
 | cupId | string ≤ 96 | championship with a cup; `""` with a custom list and in other modes |
 | trackIds | list<string ≤ 96> ≤ 35 | championship without a cup: 1–35 race tracks of the room's content in race order, duplicates allowed; empty otherwise |
+| finishWait | u16 | seconds a race goes on after its first finisher, 10–300, default 30 (the server takes 0 as 30) |
+| endAtLine | bool | default false. Once a kart finished, every other kart finishes the next time it crosses the line, lapped karts with fewer laps |
+| ghostItems | bool | default true. Eliminated karts (battle, Last Man Standing) pick up light powerups, see "Race rules (server)" |
 
 `LobbySummary`:
 
@@ -838,7 +851,7 @@ content, no or more than 16 tracks, nobody with a loadout.
 | maxPlayers | u8 | |
 | phase | u8 | 0 Waiting, 1 Voting, 2 Loading, 3 Countdown, 4 Racing, 5 Results, 6 SetResults |
 | rulesVersion | i32 | |
-| engineClass | u8 | 0–2 |
+| engineClass | u8 | 0–4 |
 | setRace | u8 | as `LobbyState.setRace` |
 | setSize | u8 | as `LobbyState.setSize` |
 | maxAi | u8 | as `RoomSettings.maxAi` (0 = no AI) |
@@ -885,7 +898,9 @@ content, no or more than 16 tracks, nobody with a loadout.
 
 `RaceResultRow`: `slot: u8`, `accountId: u64` (0 = AI), `username: string ≤ 20` (`""` for AI),
 `position: u8` (1-based), `finishMs: i32` (0 = DNF), `points: i32`, `setPoints: i32`, `outcome: u8` (0 finished,
-1 DNF, 2 left, 3 kicked: cheating, 4 kicked: moderator, 5 desync), `ai: bool`, `characterId: string ≤ 96`.
+1 DNF, 2 left, 3 kicked: cheating, 4 kicked: moderator, 5 desync), `ai: bool`, `characterId: string ≤ 96`,
+`lapsDown: u8` (whole laps a finisher was behind the winner when it finished at the line in an `endAtLine` race, 0
+otherwise; clients show "+N laps" instead of a time gap).
 
 ### Content messages
 
@@ -898,7 +913,7 @@ content, no or more than 16 tracks, nobody with a loadout.
 `items: list<(kind: u8, id: string ≤ 96, version: i32)> ≤ 4096`. The server takes a manifest only when it asked for
 it (same pack id, commit and rules version as announced); invalid items are `BadRequest`: kind 0, an id that is not
 1–96 characters of `[A-Za-z0-9_.-]`, two items with the same kind and lowercased id, a version below 1 for kinds 1,
-2 and 7 or below 0 for the others. ContentHello errors (`BadRequest`): a pack id that is not 1–64 characters of
+2, 7 and 8 or below 0 for the others. ContentHello errors (`BadRequest`): a pack id that is not 1–64 characters of
 `[A-Za-z0-9_-]`, a commit with control characters, a pack announced twice.
 
 ContentHello must succeed (and any requested manifests be sent) before lobby requests; lobby requests before it
@@ -952,10 +967,10 @@ Server → client pushes:
 | 519 | ProjectileCorrect | `raceId: u64`, `useId: u32`, `tick: u32`, `pos: vec3`, `vel: vec3` |
 | 520 | HitApplied | `raceId: u64`, `victimSlot: u8`, `attackerSlot: u8` (255 none), `useId: u32`, `effectId: string ≤ 96`, `tick: u32` (to everyone but the sender) |
 | 521 | HitForce | `raceId: u64`, `attackerSlot: u8`, `useId: u32`, `effectId: string ≤ 96` (to the victim: apply it; never for AI) |
-| 522 | PlayerFinished | `raceId: u64`, `slot: u8`, `finishMs: i32`, `lapMs: list<i32> ≤ 99` |
+| 522 | PlayerFinished | `raceId: u64`, `slot: u8`, `finishMs: i32`, `lapMs: list<i32> ≤ 100` (one per lap completed) |
 | 523 | RaceResults | `raceId: u64`, `rows: list<RaceResultRow> ≤ 50`, `setDone: bool` |
 | 524 | PlayerLeftRace | `raceId: u64`, `slot: u8`, `outcome: u8` (as RaceResultRow.outcome), `message: string ≤ 256` |
-| 525 | Eliminated | `raceId: u64`, `slot: u8`, `attackerSlot: u8`, `tick: u32` (battle) |
+| 525 | Eliminated | `raceId: u64`, `slot: u8`, `attackerSlot: u8`, `tick: u32` (battle and Last Man Standing, to every racer) |
 | 526 | BridgeTriggered | `raceId: u64`, `bridgeId: u16`, `tick: u32` |
 | 527 | AiHost | `raceId: u64`, `slot: u8` (the new AI host, see "AI drivers") |
 
@@ -967,7 +982,7 @@ Server → client pushes:
 | lobbyId | u64 | |
 | trackId | string ≤ 96 | |
 | variant | string ≤ 128 | variant key to load (`""` = the track's default) |
-| mode | u8 | 0 race, 1 battle |
+| mode | u8 | 0 race, 1 battle, 2 Last Man Standing |
 | engineClass | u8 | |
 | laps | u8 | 0 = track default |
 | items | bool | |
@@ -982,6 +997,9 @@ Server → client pushes:
 | udpKey | bytes ≤ 32 | 32 bytes HMAC key |
 | setRace | u8 | 0 = outside the set (solo race) |
 | setSize | u8 | |
+| finishWait | u16 | seconds the race goes on after its first finisher (`RoomSettings.finishWait`) |
+| endAtLine | bool | as `RoomSettings.endAtLine` |
+| ghostItems | bool | as `RoomSettings.ghostItems` |
 
 `RaceSlot`: `slot: u8`, `accountId: u64`, `username: string ≤ 20`, `country: string ≤ 2`,
 `characterId: string ≤ 96`, `kartId: string ≤ 96`, `platform: u8` (as `LobbyMember.platform`), `ai: bool`.
@@ -1000,7 +1018,7 @@ the kart the notify is about: 255 = the sender's own kart, an AI slot from the A
 | 530 | ItemUse | `raceId: u64`, `useId: u32`, `tick: u32`, `pos: vec3`, `rot: quat`, `backwards: bool`, `targetSlot: u8`, `slot: u8` |
 | 531 | HitTaken | `raceId: u64`, `attackerSlot: u8`, `useId: u32` (0 = track hazard/zone), `effectId: string ≤ 96`, `tick: u32`, `slot: u8` |
 | 532 | HitSeen | `raceId: u64`, `victimSlot: u8`, `attackerSlot: u8`, `useId: u32`, `effectId: string ≤ 96`, `tick: u32` |
-| 533 | Finished | `raceId: u64`, `finishMs: i32`, `lapMs: list<i32> ≤ 99`, `tick: u32`, `slot: u8` |
+| 533 | Finished | `raceId: u64`, `finishMs: i32`, `lapMs: list<i32> ≤ 100`, `tick: u32`, `slot: u8` |
 | 534 | CheatReport | `raceId: u64`, `suspectSlot: u8` (a human's or an AI kart's slot), `reason: u8` (FlagReason), `tick: u32`, `detail: string ≤ 256` |
 | 535 | UnknownContent | `raceId: u64`, `slot: u8`, `kind: u8`, `id: string ≤ 96` |
 | 536 | EliminatedSelf | `raceId: u64`, `attackerSlot: u8`, `tick: u32`, `slot: u8` |
@@ -1040,7 +1058,7 @@ Item roll: position fraction f = (position − 1) / (karts − 1) over every kar
 ranked by the latest `raceDistance`s (humans from their states, AI from `AiStates`; finished karts in finish
 order; battles and single karts use 0.5); weight = linear interpolation of the 11 weights at f; a weighted random
 draw (server RNG) among entries with weight > 0. `@special` boxes grant the slot's special powerup (random draw when
-it has none).
+it has none). Ghosts (see "Race rules (server)") draw differently.
 
 When a kart uses the last charge of a `randomSpecials` powerup, the server relays its `ItemUsed` as usual and then
 grants the kart a uniformly random entry of `specialPool` other than its own special, as a box grant with `boxId`
@@ -1114,14 +1132,33 @@ A client must not use an item before its `ItemGranted` arrived.
   majority of reporters ends tracking.
 - **Finish**: a human's `Finished` whose time disagrees with the server's clock since GO by more than RTT + 1 s, or
   whose lap count differs from the race's, is a server strike and the finish is taken at the server's receive time
-  (AI finishes: the same correction, never a strike). The race ends when every kart finished, left or was
-  eliminated, 30 s after the first finisher (human or AI), when no human is left in the race, or after 20 min;
-  unfinished karts are DNF, ranked by `raceDistance`. Battles end when ≤ 1 kart is alive (of a battle that started
-  with two or more karts: a lone kart battles until the time limit or `EndRaceEarly`), when no human racer is
-  alive, or after 4 min; survivors rank by health (AI: from `AiStates`).
-- **Battles**: the victim reports its own elimination (`EliminatedSelf`; AI karts: the AI host); observers' kart
-  states carry health; a human at health 0 in a majority of observers' views for 2 s without `EliminatedSelf` gets a
-  strike and is eliminated.
+  (AI finishes: the same correction, never a strike). The race ends when every kart finished or left,
+  `finishWait` seconds after the first finisher (human or AI), when no human is left in the race, or after 20 min.
+  Unfinished karts are DNF, ranked by `raceDistance`. Finishers rank by laps completed (more first), then finish
+  time.
+- **End at the line** (`endAtLine`): once a kart finished, a `Finished` with fewer lap times than the race's laps is
+  accepted (the time check stays). The kart finishes with that many laps and its `lapsDown` is the winner's laps
+  minus its own. The race ends as soon as every kart still racing finished, or as above.
+- **Battles** end when ≤ 1 kart is alive (of a battle that started with two or more karts: a lone kart battles
+  until the time limit or `EndRaceEarly`), when no human racer is alive, or after 4 min. Survivors rank by health
+  (AI: from `AiStates`). The victim reports its own elimination (`EliminatedSelf`; AI karts: the AI host); observers'
+  kart states carry health; a human at health 0 in a majority of observers' views for 2 s without `EliminatedSelf`
+  gets a strike and is eliminated.
+- **Last Man Standing** (race mode 2) races max(1, karts − 1) laps. Lap n, the one after the knockouts so far, is
+  decided once every kart still in but one has completed n laps (a kart's laps are its state's `lap` − 1, the race's
+  laps once its state carries the finished flag). Then the kart furthest behind (lowest `raceDistance`) is knocked
+  out with `Eliminated` (`attackerSlot` 255). Several laps decided at once knock out one kart each. Clients send no
+  `Finished` there. The race ends when one kart is left, when no human is still in, when every kart still in
+  finished, or after 20 min. Karts still in rank first by distance, then the knocked-out karts, the last one out
+  first. Every row is finished, `finishMs` = the time of the knockout (or of the end, for karts still in). Points
+  as in races.
+- **Ghosts**: an eliminated kart (battle or Last Man Standing) drives on as a ghost and never counts as alive for
+  the end checks. Its box pickups are denied (reason 3, the box is not consumed) unless `ghostItems`. With
+  `ghostItems` it draws, whatever the box holds, with equal weights from the light pool `mhk3.soap_cannon`,
+  `mhk2.turbo_can`, `tincan.turbooil`, `mhkt.oil`, `mhke.water_bomb`, keeping those in the agreed pool and the lobby's
+  packs (with custom odds only those listed above 0). Nothing left is a denial too (reason 3). A ghost uses its items
+  normally. Hits by other karts on a ghost (`HitTaken` with another attacker, `HitSeen`) are dropped. A ghost's
+  hits on karts still in are relayed but score nothing, so an elimination it caused names no attacker (255).
 - **Collapsing bridges**: the first `BridgeTrigger` (lowest tick, then arrival) of a bridge wins and is broadcast.
 - **Disconnects**: a racer whose control connection drops leaves the race (outcome left); others remove the kart.
   AI karts never leave.

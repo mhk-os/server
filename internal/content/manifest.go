@@ -38,13 +38,18 @@ func PackOf(id string) string {
 	return pack
 }
 
-// versioned reports whether items of kind carry a content version (at least 1): tracks, karts and arenas.
+// versioned reports whether items of kind carry a content version (at least 1). Tracks, karts, arenas and raceable
+// arenas do.
 func versioned(kind uint8) bool {
-	return kind == proto.ContentTrack || kind == proto.ContentKart || kind == proto.ContentArena
+	switch kind {
+	case proto.ContentTrack, proto.ContentKart, proto.ContentArena, proto.ContentRaceableArena:
+		return true
+	}
+	return false
 }
 
 // ValidateItems checks a manifest's item list: kind not 0, valid ids, no (kind, lowercase id) twice, version at
-// least 1 for tracks, karts and arenas and at least 0 for the other kinds.
+// least 1 for versioned kinds and at least 0 for the other kinds.
 func ValidateItems(items []proto.ManifestItem) error {
 	type key struct {
 		kind uint8

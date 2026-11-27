@@ -12,7 +12,7 @@ const (
 	MaxContentID     = 96 // kartId, characterId
 	MaxHash          = 32 // ghost id
 	MaxContinent     = 2
-	MaxLapTimes      = 99
+	MaxLapTimes      = 100
 	MaxGhostFile     = 8 << 20
 	MaxReportDetail  = 512
 	MaxModReason     = 256

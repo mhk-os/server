@@ -238,13 +238,12 @@ func TestPublicSet(t *testing.T) {
 		if e.phase(l) != proto.PhaseLoading {
 			t.Fatal("not loading")
 		}
-		// Player 2 wins every race; player 1 is second, except a DNF in race 2.
+		// Player 2 wins every race; player 1 is second, a DNF in race 2 that still scores its place.
 		p1 := race.Placement{Slot: 1, AccountID: 1, Username: "p1", Position: 2, FinishMs: 61_000}
 		if n == 2 {
 			p1.Outcome, p1.FinishMs = race.OutcomeDNF, 0
-		} else {
-			p1Total += 12
 		}
+		p1Total += 12
 		want := proto.PhaseResults
 		if n == 4 {
 			want = proto.PhaseSetResults
@@ -272,7 +271,7 @@ func TestPublicSet(t *testing.T) {
 		}
 	}
 	// After the set: points stay through SetResults, then reset with the next voting.
-	if st := e.push.lastState(t, 1); st.Members[1].SetPoints != 60 || st.Members[0].SetPoints != 36 {
+	if st := e.push.lastState(t, 1); st.Members[1].SetPoints != 60 || st.Members[0].SetPoints != 48 {
 		t.Fatalf("set points %+v", st.Members)
 	}
 	e.clock.Advance(15 * time.Second)
@@ -284,19 +283,22 @@ func TestPublicSet(t *testing.T) {
 }
 
 func TestPointsTable(t *testing.T) {
-	want := []int32{15, 12, 10, 8, 7, 6, 5, 4, 3, 2, 1, 1, 1}
+	want := []int32{15, 12, 10, 8, 7, 6, 5, 4, 3, 2, 0, 0, 0}
 	for i, w := range want {
 		if got := points(race.Placement{Position: uint8(i + 1)}); got != w {
 			t.Errorf("position %d: %d points", i+1, got)
 		}
 	}
-	for _, o := range []race.Outcome{race.OutcomeDNF, race.OutcomeLeft, race.OutcomeCheatKick, race.OutcomeModKick,
-		race.OutcomeDesync} {
+	// A racer still on the track at the end scores its place, one who left or was kicked nothing.
+	if got := points(race.Placement{Position: 3, Outcome: race.OutcomeDNF}); got != 10 {
+		t.Errorf("DNF in third: %d points", got)
+	}
+	for _, o := range []race.Outcome{race.OutcomeLeft, race.OutcomeCheatKick, race.OutcomeModKick, race.OutcomeDesync} {
 		if points(race.Placement{Position: 1, Outcome: o}) != 0 {
 			t.Errorf("outcome %d scores", o)
 		}
 	}
-	if points(race.Placement{Position: 1, AI: true}) != 15 || points(race.Placement{Position: 50, AI: true}) != 1 {
+	if points(race.Placement{Position: 1, AI: true}) != 15 || points(race.Placement{Position: 50, AI: true}) != 0 {
 		t.Error("AI karts score like humans")
 	}
 }
@@ -674,9 +676,11 @@ func TestRoomValidation(t *testing.T) {
 	e := newEnv(t)
 	p := e.player(1)
 	for name, mutate := range map[string]func(*proto.RoomSettings){
-		"mode 3":           func(s *proto.RoomSettings) { s.Mode = 3 },
-		"engine class 3":   func(s *proto.RoomSettings) { s.EngineClass = 3 },
-		"100 laps":         func(s *proto.RoomSettings) { s.Laps = 100 },
+		"mode 4":           func(s *proto.RoomSettings) { s.Mode = 4 },
+		"engine class 5":   func(s *proto.RoomSettings) { s.EngineClass = 5 },
+		"101 laps":         func(s *proto.RoomSettings) { s.Laps = 101 },
+		"finish wait 9":    func(s *proto.RoomSettings) { s.FinishWait = 9 },
+		"finish wait 301":  func(s *proto.RoomSettings) { s.FinishWait = 301 },
 		"1 player":         func(s *proto.RoomSettings) { s.MaxPlayers = 1 },
 		"51 players":       func(s *proto.RoomSettings) { s.MaxPlayers = 51 },
 		"4 AI of 4":        func(s *proto.RoomSettings) { s.MaxAI = 4 },

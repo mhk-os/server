@@ -139,7 +139,7 @@ func TestTimeTrialLimits(t *testing.T) {
 
 	e := sampleRun(1)
 	e.LapMs = make([]int32, MaxLapTimes+1)
-	decodeFails("100 lap times", &RunEntry{}, Encode(&e))
+	decodeFails("101 lap times", &RunEntry{}, Encode(&e))
 
 	l := Leaderboard{Entries: make([]RunEntry, MaxPage+1)}
 	decodeFails("101 leaderboard entries", &Leaderboard{}, Encode(&l))

@@ -194,33 +194,41 @@ func (e *Engine) Start(spec Spec, racers []Racer, cb Callbacks) (uint64, error) 
 	e.races[id] = run
 	e.mu.Unlock()
 
+	aiHost := e.pushSetups(run.rs, racers, binary.LittleEndian.Uint64(seed[:8])^binary.LittleEndian.Uint64(seed[8:16]))
+	e.wg.Go(run.loop)
+	e.log.Info("race started", "race", id, "lobby", spec.LobbyID, "track", spec.TrackID, "variant", spec.Variant,
+		"karts", len(racers), "humans", len(ids), "ai", len(racers)-len(ids), "aiHost", aiHost, "setRace", spec.SetRace)
+	return id, nil
+}
+
+// pushSetups sends every human racer of rs its own RaceSetup and returns the AI host's slot. The spec is rs's, with
+// the default finish wait filled in.
+func (e *Engine) pushSetups(rs *raceState, racers []Racer, raceSeed uint64) uint8 {
+	spec := rs.spec
 	grid := make([]proto.RaceSlot, len(racers))
 	for i, r := range racers {
 		grid[i] = proto.RaceSlot{Slot: uint8(i), AccountID: r.AccountID, Username: r.Username, Country: r.Country,
 			CharacterID: r.CharacterID, KartID: r.KartID, Platform: r.Platform, AI: r.AI}
 	}
-	raceSeed := binary.LittleEndian.Uint64(seed[:8]) ^ binary.LittleEndian.Uint64(seed[8:16])
-	aiHost := run.rs.aiHostSlot()
-	for _, s := range seats {
+	aiHost := rs.aiHostSlot()
+	for _, s := range rs.seats {
 		if s.ai {
 			continue
 		}
 		e.cfg.Hub.Push(s.racer.AccountID, proto.PushRaceSetup, &proto.RaceSetup{
-			RaceID: id, LobbyID: spec.LobbyID, TrackID: spec.TrackID, Variant: spec.Variant, Mode: spec.Mode,
+			RaceID: rs.id, LobbyID: spec.LobbyID, TrackID: spec.TrackID, Variant: spec.Variant, Mode: spec.Mode,
 			EngineClass: spec.EngineClass, Laps: spec.Laps, Items: spec.Items, ItemOdds: spec.ItemOdds,
 			Anticheat: spec.Anticheat, AIHost: aiHost,
 			Seed: raceSeed, Grid: grid, YourSlot: s.slot, UDPPort: e.udpPort,
 			UDPToken: s.token, UDPKey: s.key, SetRace: spec.SetRace, SetSize: spec.SetSize,
+			FinishWait: spec.FinishWait, EndAtLine: spec.EndAtLine, GhostItems: spec.GhostItems,
 		})
-		e.log.Debug("race setup", "race", id, "slot", s.slot, "account", s.racer.AccountID, "user", s.racer.Username,
+		e.log.Debug("race setup", "race", rs.id, "slot", s.slot, "account", s.racer.AccountID, "user", s.racer.Username,
 			"character", s.racer.CharacterID, "kart", s.racer.KartID, "track", spec.TrackID, "variant", spec.Variant,
 			"mode", spec.Mode, "laps", spec.Laps, "items", spec.Items, "anticheat", spec.Anticheat, "aiHost", aiHost,
-			"everKicked", s.everKicked, "udpPort", e.udpPort)
+			"everKicked", s.everKicked, "udpPort", e.udpPort, "finishWait", spec.FinishWait, "endAtLine", spec.EndAtLine)
 	}
-	e.wg.Go(run.loop)
-	e.log.Info("race started", "race", id, "lobby", spec.LobbyID, "track", spec.TrackID, "variant", spec.Variant,
-		"karts", len(racers), "humans", len(ids), "ai", len(racers)-len(ids), "aiHost", aiHost, "setRace", spec.SetRace)
-	return id, nil
+	return aiHost
 }
 
 // Remove takes a racer out of a running race; unknown races and racers already out are ignored.

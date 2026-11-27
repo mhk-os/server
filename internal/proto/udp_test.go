@@ -134,7 +134,8 @@ func TestRaceMessagesRoundTrip(t *testing.T) {
 			Laps: 3, Items: true, ItemOdds: []ItemOdds{{"mhk2.rocket", 50}}, Anticheat: true, AIHost: NoSlot, Seed: 99,
 			Grid: []RaceSlot{{Slot: 0, AccountID: 5, Username: "a", Country: "DE", CharacterID: "c", KartID: "k",
 				Platform: PlatformLinux}},
-			YourSlot: 0, UDPPort: 7350, UDPToken: 42, UDPKey: bytes.Repeat([]byte{1}, 32), SetRace: 1, SetSize: 4},
+			YourSlot: 0, UDPPort: 7350, UDPToken: 42, UDPKey: bytes.Repeat([]byte{1}, 32), SetRace: 1, SetSize: 4,
+			FinishWait: 60, EndAtLine: true, GhostItems: true},
 			&RaceSetup{}},
 		{&RaceGo{RaceID: 1, Go: time.UnixMilli(123456).UTC()}, &RaceGo{}},
 		{&RaceLoaded{RaceID: 1, TrackVersion: 4, Variant: "core.night+core.rain", Laps: 3,
@@ -183,7 +184,8 @@ func TestRaceMessageBytes(t *testing.T) {
 		Items: true, ItemOdds: []ItemOdds{}, Anticheat: true, AIHost: 1, Seed: 5,
 		Grid: []RaceSlot{{Slot: 0, CharacterID: "c", KartID: "k", AI: true},
 			{Slot: 1, AccountID: 9, Username: "u", Country: "DE", CharacterID: "c", KartID: "k", Platform: 2}},
-		YourSlot: 1, UDPPort: 7350, UDPToken: 0x42, UDPKey: key, SetRace: 1, SetSize: 4}
+		YourSlot: 1, UDPPort: 7350, UDPToken: 0x42, UDPKey: key, SetRace: 1, SetSize: 4,
+		FinishWait: 60, EndAtLine: true, GhostItems: true}
 	pinHex(t, &setup, strings.Join([]string{
 		"0100000000000000", "0200000000000000", "0174", "0c636f72652e72657665727365", // raceId, lobbyId, trackId, variant
 		"00", "02", "03", "01", "00", "01", // mode, engineClass, laps, items, itemOdds, anticheat
@@ -192,6 +194,7 @@ func TestRaceMessageBytes(t *testing.T) {
 		"01" + "0900000000000000" + "0175" + "024445" + "0163" + "016b" + "02" + "00", // human slot 1
 		"01", "b61c", "4200000000000000", "20" + strings.Repeat("07", 32), // yourSlot, udpPort, udpToken, udpKey
 		"01", "04", // setRace, setSize
+		"3c00", "01", "01", // finishWait, endAtLine, ghostItems
 	}, ""))
 	aiPose := "03000000" + strings.Repeat("00", 12) + "000000000000ff7f" + strings.Repeat("00", 6) + "000000" // tick … steer
 	for _, c := range []struct {

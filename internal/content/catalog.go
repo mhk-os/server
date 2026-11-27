@@ -337,9 +337,9 @@ func (c *Catalog) overrides(ctx context.Context, ann Announcement) ([]Override, 
 }
 
 // RunContent implements server.Content: conn may upload a run once its announcement is complete, for the rules
-// version it announced, when the manifest of the track's pack lists the track with a version up to the run's (a
-// variant adds its overlays' bumps to the track's version), the manifest of the kart's pack lists the kart with
-// exactly the run's version, and no other pack replaces the track, kart or character.
+// version it announced, when the manifest of the track's pack lists the track (a race track or a raceable arena) with
+// a version up to the run's (a variant adds its overlays' bumps to the track's version), the manifest of the kart's
+// pack lists the kart with exactly the run's version, and no other pack replaces the track, kart or character.
 func (c *Catalog) RunContent(ctx context.Context, conn any, accountID uint64, run server.RunContent) error {
 	c.mu.Lock()
 	st := c.conns[conn]
@@ -362,7 +362,8 @@ func (c *Catalog) RunContent(ctx context.Context, conn any, accountID uint64, ru
 		return err
 	}
 	items := []proto.ManifestItem{{Kind: proto.ContentKart, ID: run.KartID},
-		{Kind: proto.ContentCharacter, ID: run.CharacterID}, {Kind: proto.ContentTrack, ID: run.TrackID}}
+		{Kind: proto.ContentCharacter, ID: run.CharacterID}, {Kind: proto.ContentTrack, ID: run.TrackID},
+		{Kind: proto.ContentRaceableArena, ID: run.TrackID}}
 	for _, it := range items {
 		for _, o := range ovs {
 			if o.Kind == it.Kind && strings.EqualFold(o.ID, it.ID) {
@@ -372,6 +373,9 @@ func (c *Catalog) RunContent(ctx context.Context, conn any, accountID uint64, ru
 		}
 	}
 	track, err := c.itemVersion(ctx, ann, proto.ContentTrack, run.TrackID)
+	if err == nil && track < 0 {
+		track, err = c.itemVersion(ctx, ann, proto.ContentRaceableArena, run.TrackID)
+	}
 	if err != nil {
 		return err
 	}

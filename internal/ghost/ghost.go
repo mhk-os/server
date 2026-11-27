@@ -23,7 +23,8 @@ const (
 	MaxInflated    = 48 << 20
 	FormatVersion  = 2
 	MaxIDLength    = 96
-	MaxLaps        = 99
+	MaxLaps        = 100
+	MaxEngineClass = 4           // 0 50cc to 4 250cc
 	MaxFinish      = 3 * 60 * 60 // s, exclusive
 	LapSumSlack    = 0.05        // s the lap times may exceed the finish time by (float rounding)
 	MaxRunUp       = 60          // s from GO to the first line crossing (finishTime minus the lap times)
@@ -393,8 +394,8 @@ func (s *Summary) validateHeader() error {
 		return fail("variant %q must be empty or 1-%d distinct option ids of a-z 0-9 _ . - joined by +",
 			truncate(h.Variant), proto.MaxVariantOptions)
 	}
-	if h.EngineClass < 0 || h.EngineClass > 2 {
-		return fail("engine class %d is not 0-2", h.EngineClass)
+	if h.EngineClass < 0 || h.EngineClass > MaxEngineClass {
+		return fail("engine class %d is not 0-%d", h.EngineClass, MaxEngineClass)
 	}
 	if h.Laps < 1 || h.Laps > MaxLaps {
 		return fail("lap count %d is not 1-%d", h.Laps, MaxLaps)

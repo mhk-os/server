@@ -51,8 +51,9 @@ var categories = [maxCategory + 1]category{
 	20: {"MHK2 races, no anticheat + AI", proto.RoomRaceSet, mhk2Packs, false, true},
 }
 
-// publicSettings are the effective settings of a category's instances: 150cc, track laps, items with default
-// odds, voting, sets of four races; AI categories fill every free slot with AI karts.
+// publicSettings are the effective settings of a category's instances. They race at 150cc with track laps, items with
+// default odds and ghost items, voting and sets of four races. A race goes on 30 s after its first finisher. AI
+// categories fill every free slot with AI karts.
 func publicSettings(cat uint8) proto.RoomSettings {
 	c := categories[cat]
 	s := proto.RoomSettings{
@@ -65,6 +66,8 @@ func publicSettings(cat uint8) proto.RoomSettings {
 		MaxPlayers:  publicMaxPlayers,
 		TrackPick:   proto.PickVote,
 		RacesPerSet: publicSetSize,
+		FinishWait:  proto.DefaultFinishWait,
+		GhostItems:  true,
 	}
 	if c.ai {
 		s.MaxAI = publicMaxPlayers - 1

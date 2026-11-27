@@ -26,11 +26,17 @@ import (
 	"github.com/mhk-os/server/internal/store"
 )
 
-// Points per race by position (1st…10th); every later finished place scores 1, DNF 0.
+// Points per race by position (1st…10th), whether the racer finished or not (DNF); later places score nothing.
 var positionPoints = [...]int32{15, 12, 10, 8, 7, 6, 5, 4, 3, 2}
 
 // recordTimeout bounds writing a race's results to the racers' profiles.
 const recordTimeout = 15 * time.Second
+
+// Room setting limits.
+const (
+	maxEngineClass = 4   // 0 50cc, 1 100cc, 2 150cc, 3 200cc, 4 250cc
+	maxLaps        = 100 // 0 = each track's default
+)
 
 // gamePack is the built-in pack: its items are content of every lobby.
 const gamePack = "game"
@@ -218,12 +224,19 @@ func (l *lobby) racing() bool {
 	return l.phase == proto.PhaseLoading || l.phase == proto.PhaseCountdown || l.phase == proto.PhaseRacing
 }
 
-// trackKind is the manifest kind of the lobby's tracks: arenas for battle sets, race tracks otherwise.
-func (l *lobby) trackKind() uint8 {
+// raceKinds are the manifest kinds of race tracks (race sets, championships, Last Man Standing) and battleKinds those
+// of battle arenas. Raceable arenas are in both.
+var (
+	raceKinds   = []uint8{proto.ContentTrack, proto.ContentRaceableArena}
+	battleKinds = []uint8{proto.ContentArena, proto.ContentRaceableArena}
+)
+
+// trackKinds are the manifest kinds of the lobby's tracks.
+func (l *lobby) trackKinds() []uint8 {
 	if l.settings.Mode == proto.RoomBattleSet {
-		return proto.ContentArena
+		return battleKinds
 	}
-	return proto.ContentTrack
+	return raceKinds
 }
 
 // instanceKey groups the public instances players are matched into: anticheat categories also by content set.
@@ -384,6 +397,11 @@ func (m *Manager) isContent(packs []string, accountID uint64, kind uint8, id str
 		return false
 	}
 	return m.cfg.Catalog.Has(accountID, pack, kind, id)
+}
+
+// isTrack reports whether id is lobby content of one of the given track kinds for the account (isContent).
+func (m *Manager) isTrack(packs []string, accountID uint64, kinds []uint8, id string) bool {
+	return slices.ContainsFunc(kinds, func(kind uint8) bool { return m.isContent(packs, accountID, kind, id) })
 }
 
 // checkContent applies the content rules of every lobby: same rules version, every pack enabled, and no pack
@@ -619,17 +637,19 @@ func (m *Manager) endVoting(l *lobby) {
 	}
 }
 
-// commonItems returns the items of a kind that are lobby content and that the catalog lists for every given member
-// (lowercase id → id): what everybody racing can load.
-func (m *Manager) commonItems(l *lobby, racers []*member, kind uint8) map[string]string {
+// commonItems returns the items of the given kinds that are lobby content and that the catalog lists for every given
+// member, keyed by lowercase id. Everybody racing can load them.
+func (m *Manager) commonItems(l *lobby, racers []*member, kinds ...uint8) map[string]string {
 	packs := withGame(l.settings.Packs)
 	var common map[string]string
 	for _, mem := range racers {
 		mine := map[string]string{}
 		for _, pack := range packs {
-			for _, id := range m.cfg.Catalog.Items(mem.AccountID, pack, kind) {
-				if strings.EqualFold(content.PackOf(id), pack) {
-					mine[strings.ToLower(id)] = id
+			for _, kind := range kinds {
+				for _, id := range m.cfg.Catalog.Items(mem.AccountID, pack, kind) {
+					if strings.EqualFold(content.PackOf(id), pack) {
+						mine[strings.ToLower(id)] = id
+					}
 				}
 			}
 		}
@@ -665,7 +685,7 @@ func racersOf(l *lobby) []*member {
 // randomTrack picks a random track (or arena) of the lobby content that the catalog lists for every member with a
 // loadout (the racers of the next race), "" when there is none.
 func (m *Manager) randomTrack(l *lobby) string {
-	common := m.commonItems(l, racersOf(l), l.trackKind())
+	common := m.commonItems(l, racersOf(l), l.trackKinds()...)
 	if len(common) == 0 {
 		return ""
 	}
@@ -745,7 +765,8 @@ func (m *Manager) drivers(l *lobby, humans []*member, n int, solo bool) []*aiDri
 
 // startRace starts a race on the picked track and variant: every member with a loadout races, in join order
 // shuffled, behind the race's AI karts (min(maxAi, maxPlayers − humans) of the set's drivers). A solo race has the
-// lone member against 6 throwaway AI drivers, outside the set (no points, the set does not advance).
+// lone member against 6 throwaway AI drivers, outside the set (no points, the set does not advance). A Last Man
+// Standing race has one lap less than karts, at least one.
 func (m *Manager) startRace(l *lobby, p pick, solo bool) error {
 	humans := racersOf(l)
 	if len(humans) == 0 {
@@ -759,10 +780,14 @@ func (m *Manager) startRace(l *lobby, p pick, solo bool) error {
 	spec := race.Spec{
 		LobbyID: l.id, TrackID: p.track, Variant: p.variant, Mode: race.ModeRace, EngineClass: s.EngineClass,
 		Laps: s.Laps, Items: s.Items, ItemOdds: s.ItemOdds, Packs: slices.Clone(s.Packs), Anticheat: s.Anticheat,
-		SetRace: l.setRace + 1, SetSize: l.setSize(),
+		SetRace: l.setRace + 1, SetSize: l.setSize(), FinishWait: s.FinishWait, EndAtLine: s.EndAtLine,
+		GhostItems: s.GhostItems,
 	}
-	if s.Mode == proto.RoomBattleSet {
+	switch s.Mode {
+	case proto.RoomBattleSet:
 		spec.Mode = race.ModeBattle
+	case proto.RoomLastManStanding:
+		spec.Mode = race.ModeLastManStanding
 	}
 	nAI := int(s.MaxAI)
 	if solo {
@@ -779,6 +804,9 @@ func (m *Manager) startRace(l *lobby, p pick, solo bool) error {
 	for _, mem := range humans {
 		racers = append(racers, race.Racer{AccountID: mem.AccountID, Username: mem.Username, Country: mem.Country,
 			CharacterID: mem.character, KartID: mem.kart, Platform: mem.Platform})
+	}
+	if spec.Mode == race.ModeLastManStanding {
+		spec.Laps = uint8(max(1, len(racers)-1))
 	}
 	// Callbacks run on the race's goroutine and must not call back into the engine: hand them over.
 	id, err := m.cfg.Races.Start(spec, racers, race.Callbacks{
@@ -816,16 +844,15 @@ func (m *Manager) going(l *lobby, raceID uint64) {
 	m.broadcast(l, 0)
 }
 
-// points are the position points of a placement, AI karts included: 15 … 2 for places 1–10, 1 for every later
-// finished place, 0 for DNF and the other outcomes.
+// points are the position points of a placement, AI karts included: 15 … 2 for places 1–10 and 0 for later places.
+// A racer still out on the track when the race ended (DNF) scores by its place too, so falling far behind the leader
+// never costs a podium's points. Racers who left or were kicked score nothing.
 func points(p race.Placement) int32 {
-	switch {
-	case p.Outcome != race.OutcomeFinished || p.Position < 1:
+	if (p.Outcome != race.OutcomeFinished && p.Outcome != race.OutcomeDNF) || p.Position < 1 ||
+		int(p.Position) > len(positionPoints) {
 		return 0
-	case int(p.Position) <= len(positionPoints):
-		return positionPoints[p.Position-1]
 	}
-	return 1
+	return positionPoints[p.Position-1]
 }
 
 // finished ends the lobby's race and adds it to the human racers' profiles (races with two or more humans).
@@ -860,7 +887,7 @@ func (m *Manager) settle(l *lobby, raceID uint64, placements []race.Placement) [
 	var results []store.RaceResult
 	for _, p := range placements {
 		row := proto.RaceResultRow{Slot: p.Slot, AccountID: p.AccountID, Username: p.Username, Position: p.Position,
-			FinishMs: p.FinishMs, Outcome: uint8(p.Outcome), AI: p.AI, CharacterID: p.CharacterID}
+			FinishMs: p.FinishMs, Outcome: uint8(p.Outcome), AI: p.AI, CharacterID: p.CharacterID, LapsDown: p.LapsDown}
 		if !solo {
 			row.Points = points(p)
 		}
@@ -1197,12 +1224,14 @@ func (m *Manager) validateSettings(p Player, ann content.Announcement, s proto.R
 	switch {
 	case strings.ContainsFunc(s.Name, func(r rune) bool { return r < 0x20 || r == 0x7f }):
 		return bad("The room name contains control characters.")
-	case s.Mode > proto.RoomChampionship:
+	case s.Mode > proto.RoomLastManStanding:
 		return bad("Unknown room mode %d.", s.Mode)
-	case s.EngineClass > 2:
-		return bad("Engine class must be 0-2.")
-	case s.Laps > 99:
-		return bad("Laps must be 0-99.")
+	case s.EngineClass > maxEngineClass:
+		return bad("Engine class must be 0-%d.", maxEngineClass)
+	case s.Laps > maxLaps:
+		return bad("Laps must be 0-%d.", maxLaps)
+	case s.FinishWait != 0 && (s.FinishWait < proto.MinFinishWait || s.FinishWait > proto.MaxFinishWait):
+		return bad("Finish wait must be %d-%d seconds.", proto.MinFinishWait, proto.MaxFinishWait)
 	case s.MaxPlayers < 2 || s.MaxPlayers > proto.MaxLobbyMembers:
 		return bad("Max players must be 2-%d.", proto.MaxLobbyMembers)
 	case s.MaxAI > s.MaxPlayers-1:
@@ -1213,6 +1242,13 @@ func (m *Manager) validateSettings(p Player, ann content.Announcement, s proto.R
 		return bad("A championship lists at most %d tracks.", proto.MaxCustomTracks)
 	case (s.Mode != proto.RoomChampionship || len(s.TrackIDs) == 0) && (s.RacesPerSet < 1 || s.RacesPerSet > 16):
 		return bad("Races per set must be 1-16.")
+	}
+	if s.FinishWait == 0 {
+		s.FinishWait = proto.DefaultFinishWait
+	}
+	if s.Mode == proto.RoomLastManStanding {
+		// The server races one lap less than karts.
+		s.Laps = 0
 	}
 	for i, pack := range s.Packs {
 		if pack == "" || hasPack(s.Packs[:i], pack) {
@@ -1240,7 +1276,7 @@ func (m *Manager) validateSettings(p Player, ann content.Announcement, s proto.R
 			return bad("A championship races a cup or a track list, not both.")
 		case len(s.TrackIDs) > 0:
 			for _, id := range s.TrackIDs {
-				if !m.isContent(s.Packs, p.AccountID, proto.ContentTrack, id) {
+				if !m.isTrack(s.Packs, p.AccountID, raceKinds, id) {
 					return bad("%s is not a race track of the room's packs.", id)
 				}
 			}
@@ -1444,7 +1480,7 @@ func (m *Manager) Vote(p Player, track, variant string) error {
 		return errNotInLobby
 	case l.phase != proto.PhaseVoting:
 		return errorf(proto.StatusBadRequest, "Voting is not open.")
-	case track != "" && !m.isContent(l.settings.Packs, p.AccountID, l.trackKind(), track):
+	case track != "" && !m.isTrack(l.settings.Packs, p.AccountID, l.trackKinds(), track):
 		return errorf(proto.StatusBadRequest, "%s is not a track of this lobby.", track)
 	}
 	if err := checkVariant(track, variant); err != nil {
@@ -1512,7 +1548,7 @@ func (m *Manager) StartRace(p Player, track, variant string) error {
 		if track = m.randomTrack(l); track == "" {
 			return errorf(proto.StatusBadRequest, "The lobby's packs have no track all racers know.")
 		}
-	case !m.isContent(s.Packs, p.AccountID, l.trackKind(), track):
+	case !m.isTrack(s.Packs, p.AccountID, l.trackKinds(), track):
 		return errorf(proto.StatusBadRequest, "%s is not a track of this lobby.", track)
 	}
 	if err := m.startRace(l, pick{track, variant}, solo); err != nil {
@@ -1571,7 +1607,7 @@ func (m *Manager) checkCup(s proto.RoomSettings, accountID uint64, cupID string,
 		return bad("A cup races 1-%d tracks.", proto.MaxCupTracks)
 	}
 	for _, id := range tracks {
-		if !m.isContent(s.Packs, accountID, proto.ContentTrack, id) {
+		if !m.isTrack(s.Packs, accountID, raceKinds, id) {
 			return bad("%s is not a race track of the room's packs.", id)
 		}
 	}

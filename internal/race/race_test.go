@@ -841,17 +841,23 @@ func TestFinishValidation(t *testing.T) {
 		laps    []int32
 		elapsed time.Duration
 		rtt     time.Duration
+		atLine  bool
 		ok      bool
 	}{
-		{60000, laps, 60 * time.Second, 50 * time.Millisecond, true},
-		{60000, laps, 61050 * time.Millisecond, 50 * time.Millisecond, true},
-		{60000, laps, 61051 * time.Millisecond, 50 * time.Millisecond, false},
-		{62000, laps, 60 * time.Second, 50 * time.Millisecond, false},
-		{60000, laps[:2], 60 * time.Second, 50 * time.Millisecond, false},
+		{60000, laps, 60 * time.Second, 50 * time.Millisecond, false, true},
+		{60000, laps, 61050 * time.Millisecond, 50 * time.Millisecond, false, true},
+		{60000, laps, 61051 * time.Millisecond, 50 * time.Millisecond, false, false},
+		{62000, laps, 60 * time.Second, 50 * time.Millisecond, false, false},
+		{60000, laps[:2], 60 * time.Second, 50 * time.Millisecond, false, false},
+		{60000, laps[:2], 60 * time.Second, 50 * time.Millisecond, true, true},
+		{60000, laps, 60 * time.Second, 50 * time.Millisecond, true, true},
+		{62000, laps[:2], 60 * time.Second, 50 * time.Millisecond, true, false},
+		{60000, append(slices.Clone(laps), 20000), 60 * time.Second, 50 * time.Millisecond, true, false},
 	}
 	for i, c := range cases {
-		if got := finishPlausible(&proto.Finished{FinishMs: c.ms, LapMs: c.laps, Slot: proto.OwnSlot}, c.elapsed, c.rtt, 3); got != c.ok {
-			t.Fatalf("case %d: %v", i, got)
+		m := &proto.Finished{FinishMs: c.ms, LapMs: c.laps, Slot: proto.OwnSlot}
+		if got := finishPlausible(m, c.elapsed, c.rtt, 3, c.atLine); got != c.ok {
+			t.Fatalf("case %d: finishPlausible = %v, want %v", i, got, c.ok)
 		}
 	}
 

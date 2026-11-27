@@ -35,6 +35,7 @@ func TestValidateItems(t *testing.T) {
 		"track version 0":      items(it(proto.ContentTrack, "p.a", 0)),
 		"kart version 0":       items(it(proto.ContentKart, "p.a", 0)),
 		"arena version 0":      items(it(proto.ContentArena, "p.a", 0)),
+		"raceable version 0":   items(it(proto.ContentRaceableArena, "p.a", 0)),
 		"negative cup version": items(it(proto.ContentCup, "p.a", -1)),
 	} {
 		if err := ValidateItems(list); err == nil {
@@ -42,7 +43,7 @@ func TestValidateItems(t *testing.T) {
 		}
 	}
 	ok := items(it(proto.ContentTrack, "p.a", 1), it(proto.ContentArena, "p.a", 3), it(proto.ContentCharacter, "p.c", 0),
-		it(proto.ContentPowerup, "p.egg", 0), it(proto.ContentCup, "p.cup", 2))
+		it(proto.ContentPowerup, "p.egg", 0), it(proto.ContentCup, "p.cup", 2), it(proto.ContentRaceableArena, "p.r", 1))
 	if err := ValidateItems(ok); err != nil {
 		t.Errorf("valid items: %v", err)
 	}

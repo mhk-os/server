@@ -291,12 +291,12 @@ func TestAIStatesRankingAndPlacements(t *testing.T) {
 		!rs.seats[1].finished || len(host.strikes) != 0 {
 		t.Fatalf("AI finish %v", pf)
 	}
-	// The first finisher (an AI kart) starts the 30 s; the rest are DNF by distance.
-	rs.tick(at.Add(afterFirstFinish - time.Millisecond))
+	// The first finisher (an AI kart) starts the default 30 s finish wait. The rest are DNF by distance.
+	rs.tick(at.Add(proto.DefaultFinishWait*time.Second - time.Millisecond))
 	if env.finishedN != 0 {
 		t.Fatal("ended early")
 	}
-	rs.tick(at.Add(afterFirstFinish))
+	rs.tick(at.Add(proto.DefaultFinishWait * time.Second))
 	want := []Placement{
 		{Slot: 1, Position: 1, FinishMs: 60_000, Outcome: OutcomeFinished, AI: true, CharacterID: "mhk2.char1"},
 		{Slot: 0, Position: 2, Outcome: OutcomeDNF, AI: true, CharacterID: "mhk2.char0"},

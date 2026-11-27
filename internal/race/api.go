@@ -22,6 +22,8 @@ const (
 const (
 	ModeRace   uint8 = 0
 	ModeBattle uint8 = 1
+	// ModeLastManStanding races Spec.Laps laps and knocks out the kart furthest behind once per lap.
+	ModeLastManStanding uint8 = 2
 )
 
 // Racer is one kart taking part, in grid order (slot = index in the slice given to Start): a human, or an AI
@@ -50,6 +52,9 @@ type Spec struct {
 	Anticheat   bool
 	SetRace     uint8 // 0 = outside the set (solo race)
 	SetSize     uint8
+	FinishWait  uint16 // seconds a race goes on after its first finisher, 0 = proto.DefaultFinishWait
+	EndAtLine   bool   // after the first finish every kart finishes at its next line crossing, with fewer laps
+	GhostItems  bool   // eliminated karts (battle, Last Man Standing) take boxes, drawing from the light pool
 }
 
 // Placement is one kart's result. Position is 1-based over every kart, AI included (AI rows have AccountID 0,
@@ -63,6 +68,7 @@ type Placement struct {
 	Outcome     Outcome
 	AI          bool
 	CharacterID string
+	LapsDown    uint8 // whole laps the finisher was behind the winner (EndAtLine races), else 0
 }
 
 // Callbacks tell the lobby about a race's progress. They are called from the race's own goroutine; they must not
