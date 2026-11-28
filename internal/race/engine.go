@@ -208,7 +208,7 @@ func (e *Engine) pushSetups(rs *raceState, racers []Racer, raceSeed uint64) uint
 	grid := make([]proto.RaceSlot, len(racers))
 	for i, r := range racers {
 		grid[i] = proto.RaceSlot{Slot: uint8(i), AccountID: r.AccountID, Username: r.Username, Country: r.Country,
-			CharacterID: r.CharacterID, KartID: r.KartID, Platform: r.Platform, AI: r.AI}
+			CharacterID: r.CharacterID, KartID: r.KartID, Platform: r.Platform, AI: r.AI, Cosmetics: r.Cosmetics}
 	}
 	aiHost := rs.aiHostSlot()
 	for _, s := range rs.seats {

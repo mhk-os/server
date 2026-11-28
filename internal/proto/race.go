@@ -107,6 +107,7 @@ func readQuat(r *wire.Reader) (q Quat) {
 }
 
 // RaceSlot is one entry of RaceSetup.grid. AI slots have AccountID 0, Username "", Country "" and Platform 0.
+// Cosmetics travel in RaceSetup's trailing list, not in the slot's own bytes.
 type RaceSlot struct {
 	Slot        uint8
 	AccountID   uint64
@@ -116,6 +117,7 @@ type RaceSlot struct {
 	KartID      string
 	Platform    uint8 // Platform* constant of the racer's device
 	AI          bool
+	Cosmetics   []Cosmetic
 }
 
 func (m *RaceSlot) Encode(w *wire.Writer) {
@@ -193,6 +195,11 @@ func (m *RaceSetup) Encode(w *wire.Writer) {
 	w.U16(m.FinishWait)
 	w.Bool(m.EndAtLine)
 	w.Bool(m.GhostItems)
+	// The racers' cosmetics, one list per grid entry in grid order, after the fields older clients know.
+	w.Count(len(m.Grid))
+	for i := range m.Grid {
+		EncodeCosmetics(w, m.Grid[i].Cosmetics)
+	}
 }
 
 func (m *RaceSetup) Decode(r *wire.Reader) error {
@@ -221,6 +228,15 @@ func (m *RaceSetup) Decode(r *wire.Reader) error {
 	m.FinishWait = r.U16()
 	m.EndAtLine = r.Bool()
 	m.GhostItems = r.Bool()
+	if r.Err() == nil && r.Remaining() > 0 {
+		lists := r.Count(MaxRacers, 1)
+		for i := 0; i < lists && r.Err() == nil; i++ {
+			cosmetics := DecodeCosmetics(r)
+			if i < len(m.Grid) {
+				m.Grid[i].Cosmetics = cosmetics
+			}
+		}
+	}
 	return r.Err()
 }
 

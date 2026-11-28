@@ -88,7 +88,7 @@ func TestLobbyRoundTrips(t *testing.T) {
 			t.Fatalf("%T: got %+v, want %+v", m, got, m)
 		}
 		for n := range len(b) {
-			if err := got.Decode(wire.NewReader(b[:n])); err == nil {
+			if err := got.Decode(wire.NewReader(b[:n])); err == nil && n != bodyBeforeCosmetics(m) {
 				t.Fatalf("%T: prefix of %d/%d bytes decoded", m, n, len(b))
 			}
 		}
@@ -96,6 +96,15 @@ func TestLobbyRoundTrips(t *testing.T) {
 			t.Fatalf("%T with trailing bytes: %v", m, err)
 		}
 	}
+}
+
+// bodyBeforeCosmetics is the length of a SetLoadout without its trailing cosmetics (the body of clients before
+// cosmetics, which decodes), -1 for other messages.
+func bodyBeforeCosmetics(m Message) int {
+	if s, ok := m.(*SetLoadout); ok {
+		return len(Encode(&SetLoadout{CharacterID: s.CharacterID, KartID: s.KartID})) - 1
+	}
+	return -1
 }
 
 // TestLobbyMemberBytes and TestRaceResultRowBytes pin layouts the C# codec must reproduce; they also keep the

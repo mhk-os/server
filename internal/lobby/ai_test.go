@@ -2,6 +2,7 @@ package lobby
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -145,7 +146,7 @@ func TestPublicAILobby(t *testing.T) {
 		t.Fatalf("2 humans: racers %+v", call.racers)
 	}
 	for i, d := range ai2 {
-		if d != ai[i] {
+		if !reflect.DeepEqual(d, ai[i]) {
 			t.Fatalf("driver %d %+v, was %+v", i, d, ai[i])
 		}
 	}

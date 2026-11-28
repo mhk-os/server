@@ -59,7 +59,8 @@ const (
 	EventEffectEnded   = 4
 )
 
-// Header is the header block of a ghost file, field for field.
+// Header is the header block of a ghost file, field for field. Cosmetics trail the block only when the driver wore
+// any (games before them write none).
 type Header struct {
 	ID               string
 	GameBuild        string
@@ -83,6 +84,7 @@ type Header struct {
 	FinishTime       float32
 	LapTimes         []float32
 	FrameCount       int32
+	Cosmetics        []proto.Cosmetic // purely visual, ids unchecked against the manifests
 }
 
 // Summary is a validated ghost: its header plus the derived values the server stores.
@@ -323,7 +325,33 @@ func readHeader(r *reader, h *Header) error {
 		return fail("header is truncated")
 	}
 	if r.remaining() != 0 {
+		if err := readCosmetics(r, h); err != nil {
+			return err
+		}
+	}
+	if r.remaining() != 0 {
 		return fail("%d unexpected bytes at the end of the header block", r.remaining())
+	}
+	return nil
+}
+
+// readCosmetics reads the trailing cosmetics, a count byte (at most proto.MaxCosmetics) and then each id as a string
+// with its colour as four bytes. Clients write only content ids.
+func readCosmetics(r *reader, h *Header) error {
+	n := int(r.u8())
+	if n > proto.MaxCosmetics {
+		return fail("header has %d cosmetics (at most %d)", n, proto.MaxCosmetics)
+	}
+	h.Cosmetics = make([]proto.Cosmetic, n)
+	for i := range h.Cosmetics {
+		h.Cosmetics[i].ID = r.str()
+		copy(h.Cosmetics[i].Color[:], r.bytes(len(h.Cosmetics[i].Color)))
+		if r.err != nil {
+			return fail("header is truncated")
+		}
+		if !ValidContentID(h.Cosmetics[i].ID) {
+			return fail("cosmetic id %q must be 1-%d characters of A-Z a-z 0-9 _ . -", truncate(h.Cosmetics[i].ID), MaxIDLength)
+		}
 	}
 	return nil
 }

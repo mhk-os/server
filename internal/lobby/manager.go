@@ -122,6 +122,7 @@ type Player struct {
 type member struct {
 	Player
 	character, kart string
+	cosmetics       []proto.Cosmetic // purely visual and no lobby content, so stored and passed on unchecked
 	ready           bool
 	inRace          bool
 	ping            uint16
@@ -803,7 +804,7 @@ func (m *Manager) startRace(l *lobby, p pick, solo bool) error {
 	}
 	for _, mem := range humans {
 		racers = append(racers, race.Racer{AccountID: mem.AccountID, Username: mem.Username, Country: mem.Country,
-			CharacterID: mem.character, KartID: mem.kart, Platform: mem.Platform})
+			CharacterID: mem.character, KartID: mem.kart, Platform: mem.Platform, Cosmetics: mem.cosmetics})
 	}
 	if spec.Mode == race.ModeLastManStanding {
 		spec.Laps = uint8(max(1, len(racers)-1))
@@ -1439,6 +1440,17 @@ func (m *Manager) SetLoadout(p Player, character, kart string) error {
 	mem.character, mem.kart = character, kart
 	m.broadcast(l, 0)
 	return nil
+}
+
+// SetCosmetics stores the cosmetics the caller wears for its next races (entries without a content id dropped). They
+// are purely visual and no lobby content, so nothing checks them against the manifests and the lobby state does not
+// carry them. A caller outside a lobby is ignored.
+func (m *Manager) SetCosmetics(p Player, cosmetics []proto.Cosmetic) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if l := m.byAccount[p.AccountID]; l != nil {
+		l.member(p.AccountID).cosmetics = proto.ValidCosmetics(cosmetics)
+	}
 }
 
 // SetReady marks the caller ready in a private room (informational: the owner starts races).

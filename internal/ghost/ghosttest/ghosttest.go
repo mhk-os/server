@@ -206,6 +206,14 @@ func (g *Ghost) encodeHeader() []byte {
 		w.F32(t)
 	}
 	w.I32(h.FrameCount)
+	// Like the game, the cosmetics trail the header only when there are any.
+	if len(h.Cosmetics) > 0 {
+		w.WriteByte(byte(len(h.Cosmetics)))
+		for _, c := range h.Cosmetics {
+			w.Str(c.ID)
+			w.Write(c.Color[:])
+		}
+	}
 	w.Write(g.HeaderTail)
 	return w.Bytes()
 }

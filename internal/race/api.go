@@ -36,6 +36,7 @@ type Racer struct {
 	KartID      string
 	Platform    uint8 // proto.Platform* of the racer's connection, shown in RaceSlot
 	AI          bool
+	Cosmetics   []proto.Cosmetic // purely visual, passed on in RaceSetup unchecked
 }
 
 // Spec is what the lobby decided for one race.

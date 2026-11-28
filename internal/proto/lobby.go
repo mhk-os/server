@@ -629,20 +629,25 @@ type QuickJoin struct {
 func (m *QuickJoin) Encode(w *wire.Writer)       { w.U8(m.Category) }
 func (m *QuickJoin) Decode(r *wire.Reader) error { m.Category = r.U8(); return r.Err() }
 
-// SetLoadout is request 264; "" clears a choice.
+// SetLoadout is request 264; "" clears a choice. Cosmetics follow since they exist, clients before send none.
 type SetLoadout struct {
 	CharacterID string
 	KartID      string
+	Cosmetics   []Cosmetic
 }
 
 func (m *SetLoadout) Encode(w *wire.Writer) {
 	w.String(m.CharacterID)
 	w.String(m.KartID)
+	EncodeCosmetics(w, m.Cosmetics)
 }
 
 func (m *SetLoadout) Decode(r *wire.Reader) error {
 	m.CharacterID = r.String(MaxContentID)
 	m.KartID = r.String(MaxContentID)
+	if r.Err() == nil && r.Remaining() > 0 {
+		m.Cosmetics = DecodeCosmetics(r)
+	}
 	return r.Err()
 }
 

@@ -195,6 +195,7 @@ func TestRaceMessageBytes(t *testing.T) {
 		"01", "b61c", "4200000000000000", "20" + strings.Repeat("07", 32), // yourSlot, udpPort, udpToken, udpKey
 		"01", "04", // setRace, setSize
 		"3c00", "01", "01", // finishWait, endAtLine, ghostItems
+		"02", "00", "00", // one empty cosmetics list per grid entry
 	}, ""))
 	aiPose := "03000000" + strings.Repeat("00", 12) + "000000000000ff7f" + strings.Repeat("00", 6) + "000000" // tick … steer
 	for _, c := range []struct {

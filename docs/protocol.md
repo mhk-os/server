@@ -405,8 +405,11 @@ Rejected with `BadRequest` and a message naming the problem when any check fails
   `gameBuild` string, `rulesVersion` i32, `playerName` string, `playerId` string, `dateUtcTicks` i64, `trackId`
   string, `trackPackId` string, `trackPackVersion` string, `trackVersion` i32, `variant` string, `kartId` string,
   `kartVersion` i32, `characterId` string, `engineClass` i32, `engineClassLabel` string, `laps` i32, `tickSeconds`
-  f32, `speedScale` f32, `finishTime` f32, lap time count i32 + that many f32 `lapTimes`, `frameCount` i32;
-- header: `id` 32 hex chars; `trackId`, `trackPackId`, `kartId`, `characterId` 1–96 chars of `[A-Za-z0-9_.-]`;
+  f32, `speedScale` f32, `finishTime` f32, lap time count i32 + that many f32 `lapTimes`, `frameCount` i32, and
+  only when the driver wore cosmetics a cosmetic count u8 ≤ 8 + that many `Cosmetic` (`id` string, `color` u8 × 4,
+  see "Content agreement"), which games before cosmetics never read;
+- header: `id` 32 hex chars; `trackId`, `trackPackId`, `kartId`, `characterId` and every cosmetic `id` 1–96 chars
+  of `[A-Za-z0-9_.-]`;
   `rulesVersion`, `trackVersion` and `kartVersion` ≥ 1; `variant` a valid variant key (see "Versions and track
   variants"); `engineClass` 0–4; `laps` 1–100 and equal to the lap time count;
   `tickSeconds` within 1e-6 of 1/60 … 1/30 (any `1/n`, n = 30…240); `finishTime` > 0 and < 3 h; every lap time
@@ -665,6 +668,15 @@ Anticheat lobbies additionally require identical content: the lobby's **content 
 pack and of `game`, equals the member's announced commits (case-insensitive): `Forbidden` "Your version of <pack>
 differs from this lobby's (update your mods or pick another lobby)." Public instances have the content set they are
 keyed by; a private room's is its owner's at creation (and at each `UpdateRoom`) and stays when ownership passes.
+
+**Cosmetics** (hats, capes and other items a driver wears) are purely visual and no content in this sense. Clients
+never announce them, they never decide who may race together, and a pack that adds nothing but cosmetics changes
+nothing here. A client sends the cosmetics it wears after the kart of `SetLoadout`. The server keeps the entries whose
+ids are content ids (1 to 96 characters of `[A-Za-z0-9_.-]`), checks nothing else and passes them to every racer in
+`RaceSetup`. A client shows the ids it has and skips the others. The wire form is `Cosmetic`, with
+`id: string ≤ 96` and `color: u8 × 4` (r, g, b, a), at most 8 per racer. Both lists trail their bodies, so a client
+without cosmetics sends and reads none and a server without them drops them. A time-trial ghost keeps the cosmetics
+of its run at the end of its header (see "Upload validation").
 
 ### Public lobby categories (u8)
 
@@ -929,7 +941,7 @@ answer `BadRequest` "content not announced". Needs login.
 | 261 | CreateRoom | `RoomSettings` | `LobbyState` |
 | 262 | UpdateRoom | `RoomSettings` | empty (owner, Waiting only; the set's AI drivers are drawn again; a running owner cup ends when the new settings do not allow it) |
 | 263 | LeaveLobby | empty | empty |
-| 264 | SetLoadout | `characterId: string ≤ 96`, `kartId: string ≤ 96` | empty (must be lobby content; choosing anything also re-applies the content rules of joining) |
+| 264 | SetLoadout | `characterId: string ≤ 96`, `kartId: string ≤ 96`, `cosmetics: list<Cosmetic> ≤ 8` (optional, see "Content agreement") | empty (must be lobby content; choosing anything also re-applies the content rules of joining; the cosmetics apply to the member's next races) |
 | 265 | SetReady | `ready: bool` | empty |
 | 266 | Vote | `trackId: string ≤ 96` (`""` = Random), `variant: string ≤ 128` (variant key; `""` for Random) | empty (Voting phase, lobby content; an invalid variant key or a variant with Random is `BadRequest`) |
 | 267 | StartRace | `trackId: string ≤ 96`, `variant: string ≤ 128` (a solo race on that track and variant, `""` = random lobby track; private rooms: the track and variant in owner-pick rooms (`""` = random, championships with a cup must name the cup's next track), `""` in vote rooms (opens the voting), the listed track or `""` in custom-list championships and during an owner cup; variant `""` with a random track, in championships and during an owner cup) | empty (owner of a private room, also alone; the lone member of a waiting public lobby without AI) |
@@ -1000,6 +1012,7 @@ Server → client pushes:
 | finishWait | u16 | seconds the race goes on after its first finisher (`RoomSettings.finishWait`) |
 | endAtLine | bool | as `RoomSettings.endAtLine` |
 | ghostItems | bool | as `RoomSettings.ghostItems` |
+| cosmetics | list<list<Cosmetic> ≤ 8> ≤ 50 | optional: the cosmetics of each grid entry, in grid order (empty for AI karts) |
 
 `RaceSlot`: `slot: u8`, `accountId: u64`, `username: string ≤ 20`, `country: string ≤ 2`,
 `characterId: string ≤ 96`, `kartId: string ≤ 96`, `platform: u8` (as `LobbyMember.platform`), `ai: bool`.

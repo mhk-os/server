@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/mhk-os/server/internal/ghost"
 	"github.com/mhk-os/server/internal/ghost/ghosttest"
+	"github.com/mhk-os/server/internal/proto"
 )
 
 func TestParseValid(t *testing.T) {
@@ -55,6 +57,15 @@ func TestParseValid(t *testing.T) {
 		h.KartVersion != 2 || h.KartID != "test.kart" || h.CharacterID != "test.char" {
 		t.Errorf("variant header %+v", h)
 	}
+
+	// The cosmetics the driver wore trail the header block.
+	g = ghosttest.New()
+	g.Header.Cosmetics = []proto.Cosmetic{{ID: "game.cosmetic.cape", Color: [4]uint8{1, 2, 3, 4}}, {ID: "mhk2.cosmetic.pumpkin_hat", Color: [4]uint8{255, 255, 255, 255}}}
+	if s, err := ghost.Parse(g.Encode()); err != nil {
+		t.Errorf("cosmetics: %v", err)
+	} else if !reflect.DeepEqual(s.Header.Cosmetics, g.Header.Cosmetics) {
+		t.Errorf("cosmetics %+v", s.Header.Cosmetics)
+	}
 }
 
 func TestParseRejects(t *testing.T) {
@@ -91,7 +102,12 @@ func TestParseRejects(t *testing.T) {
 			return ghosttest.Gzip(raw)
 		}, "header block length"},
 		{"trailing garbage", func(g *ghosttest.Ghost) { g.Trailing = []byte{1, 2, 3} }, nil, "after the body block"},
-		{"header tail", func(g *ghosttest.Ghost) { g.HeaderTail = []byte{0} }, nil, "end of the header block"},
+		{"header tail", func(g *ghosttest.Ghost) { g.HeaderTail = []byte{0, 0} }, nil, "end of the header block"},
+		{"9 cosmetics", func(g *ghosttest.Ghost) { g.HeaderTail = []byte{9} }, nil, "9 cosmetics (at most 8)"},
+		{"truncated cosmetic", func(g *ghosttest.Ghost) { g.HeaderTail = []byte{1, 1, 'a', 1} }, nil, "header is truncated"},
+		{"cosmetic id with space", func(g *ghosttest.Ghost) {
+			g.Header.Cosmetics = []proto.Cosmetic{{ID: "top hat"}}
+		}, nil, "cosmetic id"},
 		{"body tail", func(g *ghosttest.Ghost) { g.BodyTail = []byte{0} }, nil, "end of the body block"},
 		{"short id", func(g *ghosttest.Ghost) { g.Header.ID = "abc" }, nil, "ghost id"},
 		{"non-hex id", func(g *ghosttest.Ghost) { g.Header.ID = strings.Repeat("g", 32) }, nil, "ghost id"},

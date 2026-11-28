@@ -106,7 +106,11 @@ func (m *Manager) handleSetLoadout(_ context.Context, p Player, r *wire.Reader) 
 	if err := req.Decode(r); err != nil {
 		return nil, err
 	}
-	return nil, m.SetLoadout(p, req.CharacterID, req.KartID)
+	if err := m.SetLoadout(p, req.CharacterID, req.KartID); err != nil {
+		return nil, err
+	}
+	m.SetCosmetics(p, req.Cosmetics)
+	return nil, nil
 }
 
 func (m *Manager) handleSetReady(_ context.Context, p Player, r *wire.Reader) (proto.Message, error) {
